@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 masterxq
+# SPDX-License-Identifier: BSD-3-Clause
+# The Debian packages for arm64, built by debian/build.sh (autotests included)
+# on every push to main and on request (Actions, "Run workflow"): the build
+# for the moblix system (MOBLIX=1, KPeople with address books from the APT
+# registry codeberg.org/moblix) and the build for general systems (MOBLIX=0,
+# Debian's KPeople, version suffix ~nomoblix). A build of main publishes the
+# moblix package to codeberg.org/moblix (suite testing) by the reusable
+# workflow of masterxq/pocket-debs, which also removes the previous version
+# there; the general package and builds of other branches only leave
+# artifacts. Needs the secret CODEBERG_TOKEN.
+name: deb
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deb-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - moblix: 1
+            name: contactstore
+          - moblix: 0
+            name: contactstore-nomoblix
+    steps:
+      - uses: actions/checkout@v7
+      - id: build
+        env:
+          MOBLIX: ${{ matrix.moblix }}
+        run: |
+          debian/build.sh "$RUNNER_TEMP/deb"
+          cat "$RUNNER_TEMP/deb/VERSION" >> "$GITHUB_OUTPUT"
+          { echo '```'; cat "$RUNNER_TEMP/deb/SHA256SUMS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}_${{ steps.build.outputs.version }}_arm64
+          path: ${{ runner.temp }}/deb/
+          if-no-files-found: error
+
+  registry:
+    needs: deb
+    if: ${{ github.ref == 'refs/heads/main' }}
+    uses: masterxq/pocket-debs/.github/workflows/registry.yml@main
+    with:
+      artefakte: 'contactstore_*'
+    secrets:
+      CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}

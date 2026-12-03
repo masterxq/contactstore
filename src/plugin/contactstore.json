@@ -1,0 +1,9 @@
+{
+    "KPlugin": {
+        "Description": "Contacts of the contact store service (contactstored)",
+        "EnabledByDefault": true,
+        "License": "LGPL",
+        "Name": "Contact store",
+        "Version": "0.1.0"
+    }
+}

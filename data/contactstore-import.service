@@ -1,0 +1,13 @@
+# Starts contactstored once per session while vCards of the KPeople vCard
+# backend are left to take over; the service imports them at its start.
+[Unit]
+Description=Take over the contacts of the KPeople vCard backend
+ConditionDirectoryNotEmpty=%h/.local/share/kpeoplevcard
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/busctl --user --timeout=120 call io.github.masterxq.ContactStore1 /io/github/masterxq/ContactStore1 org.freedesktop.DBus.Peer Ping
+
+[Install]
+WantedBy=graphical-session.target

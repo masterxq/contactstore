@@ -1,0 +1,20 @@
+#!/usr/bin/make -f
+# Build profile pkg.contactstore.nomoblix: the build for general systems
+# (Debian's KPeople, plugin without address books); otherwise MOBLIX=ON.
+ifneq (,$(filter pkg.contactstore.nomoblix,$(DEB_BUILD_PROFILES)))
+MOBLIX := OFF
+else
+MOBLIX := ON
+endif
+ifneq (,$(filter nocheck,$(DEB_BUILD_OPTIONS) $(DEB_BUILD_PROFILES)))
+TESTING := OFF
+else
+TESTING := ON
+endif
+
+%:
+	dh $@ --buildsystem=cmake
+
+override_dh_auto_configure:
+	dh_auto_configure -- -DMOBLIX=$(MOBLIX) -DBUILD_TESTING=$(TESTING)
+

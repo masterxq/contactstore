@@ -1,0 +1,29 @@
+Source: contactstore
+Section: misc
+Priority: optional
+Maintainer: masterxq <masterxq@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13),
+ cmake,
+ extra-cmake-modules,
+ qt6-base-dev,
+ libkf6people-dev (>= 6.32.0-1+pd1) <!pkg.contactstore.nomoblix>,
+ libkf6people-dev <pkg.contactstore.nomoblix>,
+ libkf6contacts-dev,
+ libkf6config-dev,
+ libkf6coreaddons-dev,
+ libphonenumber-dev,
+ libsqlite3-dev,
+ dbus-daemon <!nocheck>,
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: contactstore
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: contact database for KPeople applications
+ One SQLite database for the contacts of all applications that use KPeople
+ (contacts, dialer, messages). The service contactstored (D-Bus
+ io.github.masterxq.ContactStore1, started on demand) is the only writer: it
+ normalises phone numbers, keeps photos apart with list thumbnails and tells
+ readers about changes. The KPeople plugin "contactstore" reads the database
+ directly. Contacts of the KPeople vCard backend are taken over once.

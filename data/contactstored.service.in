@@ -1,0 +1,10 @@
+[Unit]
+Description=Contact store
+Documentation=https://github.com/masterxq/contactstore
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=io.github.masterxq.ContactStore1
+ExecStart=@LIBEXEC@/contactstored
+Slice=background.slice
