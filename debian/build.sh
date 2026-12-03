@@ -65,11 +65,11 @@ trap "chown -R \$HUID:\$HGID /out /b" EXIT
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 cd /b/contactstore-$V
 if [ "$MOBLIX" = 1 ] && [ -z "$(ls /b/local)" ]; then
-	# Packages of the registry win over Debian, as on the moblix system.
+	# Only the KPeople build of the registry is needed; everything else comes from Debian.
 	cp debian/moblix-registry.asc /usr/share/keyrings/moblix-registry.asc
 	printf "Types: deb\nURIs: https://codeberg.org/api/packages/moblix/debian\nSuites: testing\nComponents: main\nSigned-By: /usr/share/keyrings/moblix-registry.asc\n" \
 		> /etc/apt/sources.list.d/moblix.sources
-	printf "Package: *\nPin: origin codeberg.org\nPin-Priority: 1001\n" > /etc/apt/preferences.d/moblix
+	printf "Package: src:kf6-kpeople\nPin: origin codeberg.org\nPin-Priority: 1001\n" > /etc/apt/preferences.d/moblix
 fi
 apt-get update -qq > /tmp/apt.log 2>&1 || { tail -20 /tmp/apt.log; exit 1; }
 apt-get install -y -qq --no-install-recommends build-essential dpkg-dev fakeroot ca-certificates xz-utils >> /tmp/apt.log 2>&1 \
