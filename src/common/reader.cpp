@@ -84,6 +84,21 @@ bool Reader::loadAll(QList<ContactRow> *rows, qint64 *serial)
     return r == Statement::Done;
 }
 
+bool Reader::contact(qint64 id, ContactRow *row)
+{
+    if (!isOpen()) {
+        return false;
+    }
+    const QByteArray sql = QByteArray("SELECT ") + contactColumns + " FROM contacts c WHERE c.id = ?";
+    Statement q(m_db, sql.constData());
+    q.bind(1, id);
+    if (q.step() != Statement::Row) {
+        return false;
+    }
+    *row = rowFrom(q);
+    return true;
+}
+
 bool Reader::changedSince(qint64 serial, QList<ContactRow> *rows, qint64 *newSerial)
 {
     if (!isOpen()) {
