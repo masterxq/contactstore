@@ -6,8 +6,9 @@
 #include <KContacts/Addressee>
 #include <KContacts/VCardConverter>
 
+#include <QCryptographicHash>
 #include <QMimeDatabase>
-
+#include <QSet>
 #include <QUuid>
 
 #include <algorithm>
@@ -338,6 +339,169 @@ std::optional<ParsedContact> parse(const QByteArray &vcard)
 QString foldEmail(const QString &address)
 {
     return address.trimmed().toCaseFolded();
+}
+
+namespace
+{
+bool isMultiValued(const QByteArray &name)
+{
+    static const QSet<QByteArray> names = {"TEL",       "EMAIL",  "ADR",    "URL",    "IMPP",       "RELATED",         "X-SOCIALPROFILE",
+                                           "MEMBER",    "KEY",    "LANG",   "CALURI", "CALADRURI",  "FBURL",           "CLIENTPIDMAP",
+                                           "X-ABLABEL", "X-ABDATE", "X-ABADR", "X-ABRELATEDNAMES", "CATEGORIES"};
+    return names.contains(name);
+}
+
+bool isFrame(const QByteArray &name)
+{
+    return name == "BEGIN" || name == "END" || name == "VERSION" || name == "UID" || name == "PRODID" || name == "REV";
+}
+
+// Comparable form of one property: parameter names and values upper case,
+// sorted, the value unfolded; an embedded photo by the hash of its bytes.
+QByteArray identity(const Property &p)
+{
+    QByteArray head = p.head();
+    const int dot = head.indexOf('.');
+    const int semicolon = head.indexOf(';');
+    if (dot >= 0 && (semicolon < 0 || dot < semicolon)) {
+        head = head.mid(dot + 1);
+    }
+    QList<QByteArray> params = head.toUpper().split(';');
+    const QByteArray name = params.takeFirst();
+    QByteArray value = p.value();
+    if (isInlinePhoto(p)) {
+        QByteArray data = value.trimmed();
+        if (data.toLower().startsWith("data:")) {
+            data = data.mid(data.indexOf(',') + 1);
+        }
+        value = "sha256:" + QCryptographicHash::hash(QByteArray::fromBase64(data), QCryptographicHash::Sha256).toHex();
+        params.clear();
+    }
+    std::sort(params.begin(), params.end());
+    return name + ';' + params.join(';') + ':' + value;
+}
+
+struct Card {
+    QList<Property> props;
+    QList<QByteArray> order; // property names in order of appearance
+
+    explicit Card(const QByteArray &vcard)
+    {
+        const QList<QByteArray> cards = split(vcard);
+        if (cards.isEmpty()) {
+            return;
+        }
+        props = properties(cards.constFirst());
+        for (const Property &p : std::as_const(props)) {
+            if (!order.contains(p.name)) {
+                order.append(p.name);
+            }
+        }
+    }
+    QList<Property> named(const QByteArray &name) const
+    {
+        QList<Property> out;
+        for (const Property &p : props) {
+            if (p.name == name) {
+                out.append(p);
+            }
+        }
+        return out;
+    }
+};
+
+QList<QByteArray> identities(const QList<Property> &props)
+{
+    QList<QByteArray> out;
+    for (const Property &p : props) {
+        out.append(identity(p));
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+QString describe(const QList<Property> &props)
+{
+    QStringList values;
+    for (const Property &p : props) {
+        values.append(isInlinePhoto(p) ? QStringLiteral("(photo)") : QString::fromUtf8(p.value()));
+    }
+    return values.isEmpty() ? QStringLiteral("(none)") : values.join(QStringLiteral(", "));
+}
+}
+
+MergeResult merge(const QByteArray &baseText, const QByteArray &localText, const QByteArray &serverText)
+{
+    const Card base(baseText);
+    const Card local(localText);
+    const Card server(serverText);
+
+    QList<QByteArray> names = server.order;
+    for (const QByteArray &name : local.order) {
+        if (!names.contains(name)) {
+            names.append(name);
+        }
+    }
+
+    MergeResult result;
+    QList<Property> out;
+    bool localLeft = false;
+    for (const QByteArray &name : std::as_const(names)) {
+        if (name == "END" || name == "REV") {
+            continue;
+        }
+        const QList<Property> s = server.named(name);
+        if (isFrame(name)) {
+            out.append(s);
+            continue;
+        }
+        const QList<Property> l = local.named(name);
+        const QList<Property> b = base.named(name);
+        if (isMultiValued(name)) {
+            const QList<QByteArray> bi = identities(b);
+            const QList<QByteArray> li = identities(l);
+            const QList<QByteArray> si = identities(s);
+            // Kept: on both sides, or new on one side. A value of the base
+            // missing on either side was removed there.
+            for (const Property &p : s) {
+                const QByteArray id = identity(p);
+                if (li.contains(id) || !bi.contains(id)) {
+                    out.append(p);
+                } else {
+                    localLeft = true;
+                }
+            }
+            QSet<QByteArray> taken;
+            for (const Property &p : l) {
+                const QByteArray id = identity(p);
+                if (!si.contains(id) && !bi.contains(id) && !taken.contains(id)) {
+                    out.append(p);
+                    taken.insert(id);
+                    localLeft = true;
+                }
+            }
+            continue;
+        }
+        const QList<QByteArray> bi = identities(b);
+        const QList<QByteArray> li = identities(l);
+        const QList<QByteArray> si = identities(s);
+        if (li == si || li == bi) {
+            out.append(s);
+        } else if (si == bi) {
+            out.append(l);
+            localLeft = true;
+        } else {
+            out.append(s);
+            result.conflicts.append(QString::fromLatin1(name) + QStringLiteral(": ") + describe(l));
+        }
+    }
+    Property end;
+    end.name = "END";
+    end.lines = {QByteArrayLiteral("END:VCARD")};
+    out.append(end);
+    result.vcard = join(out);
+    result.sameAsServer = !localLeft;
+    return result;
 }
 
 }

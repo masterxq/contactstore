@@ -1,0 +1,11 @@
+# The identity of contactstored towards KOnlineAccounts: the accounts
+# settings offer CardDAV accounts to it, and its access dialog shows this
+# name. Not an application to start.
+[Desktop Entry]
+Type=Application
+Name=Contacts synchronization
+Comment=Keeps the contacts on this device in step with CardDAV address books
+Icon=view-pim-contacts
+Exec=@LIBEXEC@/contactstored
+NoDisplay=true
+X-KDE-OnlineAccounts-Types=carddav

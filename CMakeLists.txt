@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 masterxq
 # SPDX-License-Identifier: BSD-3-Clause
 cmake_minimum_required(VERSION 3.20)
-project(contactstore LANGUAGES CXX VERSION 0.1.0)
+project(contactstore LANGUAGES CXX VERSION 0.2.0)
 
 # MOBLIX: the build for the moblix system. Needs a KPeople with
 # BasePersonsDataSourceV3 (address books, contact lookup).
@@ -18,8 +18,8 @@ include(CheckCXXSourceCompiles)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui DBus Concurrent)
-find_package(KF6 6.0 REQUIRED COMPONENTS People Contacts Config CoreAddons)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui DBus Concurrent Network)
+find_package(KF6 6.0 REQUIRED COMPONENTS People Contacts Config CoreAddons DAV)
 # The CMake package of Debian's libphonenumber-dev refers to static
 # libraries it does not ship; look for the shared library directly.
 find_library(PHONENUMBER_LIBRARY NAMES phonenumber REQUIRED)

@@ -93,6 +93,7 @@ grep -q '/contactstored$' "$W/contents" || fail "$deb: no contactstored"
 grep -q '/qt6/plugins/kpeople/datasource/contactstore.so$' "$W/contents" || fail "$deb: no KPeople plugin"
 grep -q '/usr/lib/systemd/user/contactstored.service$' "$W/contents" || fail "$deb: no contactstored.service"
 grep -q '/usr/share/dbus-1/services/io.github.masterxq.ContactStore1.service$' "$W/contents" || fail "$deb: no D-Bus service file"
+grep -q '/usr/share/applications/io.github.masterxq.contactstore.desktop$' "$W/contents" || fail "$deb: no desktop entry for KOnlineAccounts"
 if [ "$MOBLIX" = 1 ]; then
 	dpkg-deb -f "$deb" Depends | grep -q 'libkf6peoplebackend6 (>= 6.32.0-1+pd1' || fail "$deb: no dependency on KPeople with address books"
 fi

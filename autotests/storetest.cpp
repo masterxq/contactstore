@@ -85,6 +85,65 @@ private Q_SLOTS:
         QVERIFY(m_store->setMeta(QStringLiteral("schema_version"), QString::number(SchemaVersion)));
     }
 
+    void upgradeFromVersion1()
+    {
+        QVERIFY(m_store->addAccount(QStringLiteral("carddav"), QStringLiteral("k1"), QStringLiteral("Cloud"), QString()).ok());
+        // Back to the layout of version 1.
+        QVERIFY(m_store->database().exec("ALTER TABLE accounts DROP COLUMN sync_state;"
+                                         "ALTER TABLE accounts DROP COLUMN sync_note;"
+                                         "ALTER TABLE accounts DROP COLUMN sync_note_time;"
+                                         "UPDATE meta SET value = 1 WHERE key = 'schema_version';"));
+        m_store = std::make_unique<Store>();
+        QString error;
+        QVERIFY2(m_store->open(m_path, &error), qPrintable(error));
+        QCOMPARE(m_store->meta(QStringLiteral("schema_version")).toInt(), SchemaVersion);
+        const qint64 id = m_store->accountForKoaId(QStringLiteral("k1"));
+        QVERIFY(id > 1);
+        QVERIFY(m_store->setSyncOutcome(id, 3, QStringLiteral("boom"), 100).ok());
+        QVERIFY(m_store->setSyncNote(id, QStringLiteral("note"), 101).ok());
+        const Store::Account a = m_store->account(id);
+        QCOMPARE(a.syncState, 3);
+        QCOMPARE(a.lastError, QStringLiteral("boom"));
+        QCOMPARE(a.note, QStringLiteral("note"));
+        QCOMPARE(a.noteTime, 101);
+        QVERIFY(m_store->setSyncOutcome(id, 0, QString(), 102).ok());
+        QCOMPARE(m_store->account(id).syncState, 0);
+        QCOMPARE(m_store->account(id).lastSync, 102);
+        QVERIFY(m_store->account(id).lastError.isEmpty());
+    }
+
+    void mergeOnServerChange()
+    {
+        // A contact changed here and on the server is merged and stays
+        // marked for upload against the new ETag.
+        const qint64 account = m_store->addAccount(QStringLiteral("carddav"), QStringLiteral("k2"), QStringLiteral("Cloud"), QString()).id;
+        const qint64 book = m_store->addAddressBook(account, QStringLiteral("https://dav.example/ab/"), QStringLiteral("AB"), false).id;
+        QVERIFY(m_store->applyRemote(book, QStringLiteral("/ab/x.vcf"), QStringLiteral("e1"), TestUtil::card(QStringLiteral("X"), QStringLiteral("+49301"), QString(), QStringLiteral("x"))).ok());
+        Statement q(m_store->database(), "SELECT id FROM contacts WHERE href = '/ab/x.vcf'");
+        QCOMPARE(q.step(), Statement::Row);
+        const qint64 contact = q.int64(0);
+        QVERIFY(m_store->update(contact, TestUtil::card(QStringLiteral("X"), QStringLiteral("+49302"), QString(), QStringLiteral("x")), 0).ok());
+        QList<Store::Note> notes;
+        const Store::Result r = m_store->applyRemoteBatch(
+            book,
+            {{QStringLiteral("/ab/x.vcf"), QStringLiteral("e2"), TestUtil::card(QStringLiteral("X"), QStringLiteral("+49301"), QStringLiteral("x@example.org"), QStringLiteral("x"))}},
+            {},
+            &notes);
+        QVERIFY2(r.ok(), qPrintable(r.message));
+        QVERIFY(notes.isEmpty());
+        const QList<Store::Pending> pending = m_store->pendingUploads(book);
+        QCOMPARE(pending.size(), 1);
+        QCOMPARE(pending.at(0).etag, QStringLiteral("e2"));
+        // Number changed here (301 -> 302), mail added there.
+        QVERIFY(pending.at(0).vcard.contains("+49302"));
+        QVERIFY(!pending.at(0).vcard.contains("+49301"));
+        QVERIFY(pending.at(0).vcard.contains("x@example.org"));
+        // The same state again changes nothing.
+        QVERIFY(m_store->applyRemoteBatch(book, {{QStringLiteral("/ab/x.vcf"), QStringLiteral("e2"), QByteArray("BEGIN:VCARD\r\nFN:Y\r\nEND:VCARD\r\n")}}, {}, &notes).ok());
+        QCOMPARE(m_store->pendingUploads(book).at(0).etag, QStringLiteral("e2"));
+        QVERIFY(m_store->pendingUploads(book).at(0).vcard.contains("+49302"));
+    }
+
     void createUpdateDelete()
     {
         Reader reader;

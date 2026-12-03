@@ -11,7 +11,7 @@ class Database;
 
 // Version of the table layout. Readers refuse any other version; the
 // service upgrades older databases in place.
-constexpr int SchemaVersion = 1;
+constexpr int SchemaVersion = 2;
 
 // Account and address book created with the database ("On the phone").
 constexpr qint64 LocalAccountId = 1;

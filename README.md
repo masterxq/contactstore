@@ -5,7 +5,7 @@ address books of accounts: "On the phone" and, with synchronisation, address boo
 
 - **contactstored** is the only process that writes the database. It is a systemd user service, started over
   D-Bus when an application changes something, and it ends after 60 seconds without calls while no account is
-  synchronised. Every change is one SQLite transaction: on a full disk nothing is written halfway and the caller
+  synchronised. It also synchronises CardDAV accounts (see below). Every change is one SQLite transaction: on a full disk nothing is written halfway and the caller
   gets an error.
 - The **KPeople plugin** `contactstore` runs inside every KPeople application and reads the database directly
   (SQLite WAL: readers never block the writer, a frozen application holds up nothing). It keeps a narrow list of
@@ -27,16 +27,21 @@ address books of accounts: "On the phone" and, with synchronisation, address boo
 | `Delete(t id)` | |
 | `SetDefaultAddressBook(t)`, `SetAddressBookVisible(t, b)`, `SetAccountEnabled(t, b)` | |
 | `SetHomeRegion(s)` | region (ISO 3166-1) for numbers without country code; default from the system locale |
+| `GetAccounts() -> aa{sv}` | accounts with synchronisation state: `id`, `kind`, `name`, `icon`, `enabled`, `state`, `message`, `lastSync`, `note`, `noteTime` |
+| `GetAddressBooks() -> aa{sv}` | `id`, `account`, `name`, `readOnly`, `visible`, `isDefault`, `contacts` |
+| `Sync(t account)` | synchronise an account (0: all); waits for the user and the network |
+| `RequestAccount(s parent_window)` | let the user pick or create a CardDAV account in KOnlineAccounts |
 | signal `Changed(t serial)` | contacts changed |
 | signal `AddressBooksChanged()` | accounts or address books changed |
+| signal `SyncStateChanged(t account, u state, s message)` | 0 idle, 1 waiting, 2 running, 3 failed, 4 disk full, 5 access denied |
 
 Errors: `io.github.masterxq.ContactStore1.Error.DiskFull`, `.Conflict`, `.ReadOnly`, `.NotFound`, `.Invalid`,
-`.Failed`.
+`.Failed`, `.Unavailable`.
 
 ## Database
 
-`$XDG_DATA_HOME/contactstore/contacts.db`, schema version 1 (`meta.schema_version`; readers refuse other
-versions). Every change to a contact sets `contacts.serial` to the next value of `meta.serial`; readers remember
+`$XDG_DATA_HOME/contactstore/contacts.db`, schema version 2 (`meta.schema_version`; readers refuse other
+versions, the service upgrades older databases). Every change to a contact sets `contacts.serial` to the next value of `meta.serial`; readers remember
 the last serial they saw and read the rows with a greater one. Deleted contacts stay as rows with `deleted = 1`
 for 7 days (longer while a deletion waits for upload); `meta.min_serial` tells readers that saw less to reload.
 Contact ids are never reused. Phone numbers are indexed in E.164 form (libphonenumber) and by their last 7 digits.
@@ -58,16 +63,49 @@ At its start the service takes over the vCards in `$XDG_DATA_HOME/kpeoplevcard` 
 into "On the phone" in one transaction, merged persons in KPeople's `persondb` follow, the vCard backend is
 switched off in `kpeoplerc` (`[Plugins] KPeopleVCardEnabled=false`) and the folder is renamed to
 `kpeoplevcard-imported`. A crash or a full disk (below 32 MiB free the import waits) leaves no duplicates; the
-next start goes on. `contactstore-import.service` starts the service once per session while that folder has
-files.
+next start goes on.
+
+## CardDAV synchronisation
+
+Accounts come from KOnlineAccounts (`org.kde.KOnlineAccounts`, today the Nextcloud provider): the service is the
+application `io.github.masterxq.contactstore` there (a hidden desktop entry with
+`X-KDE-OnlineAccounts-Types=carddav`, so the account settings offer it), and an account appears once the user
+grants it access, in the settings or through `RequestAccount`. It reads URL, user name and password from
+KOnlineAccounts for every run and keeps none of them. An account removed in KOnlineAccounts leaves the database
+with its contacts; nothing is deleted on the server.
+
+The service finds the address books of the account (current-user-principal, addressbook-home-set) and keeps
+every address book in step in both directions with KDAV: local changes go up first (If-Match/If-None-Match),
+then the changes of the server come down (sync-collection, RFC 6578; servers without it are listed in full),
+in batches of 50 vCards, each batch one transaction. The sync token moves only after the last batch, so an
+interrupted run fetches the same changes again.
+
+When both sides changed a contact, it is merged per property against the last common state: numbers, e-mail
+addresses, postal addresses and other multi-valued properties merge as sets; a property changed on one side
+takes that side; changed differently on both sides, the server wins and the account notes the conflict (state
+`note`, details in the journal). A contact deleted here and changed on the server comes back; one changed here
+and deleted on the server is uploaded again.
+
+It runs only while the user is at the device: with `MOBLIX` it follows the wake state of PowerDevil
+(`org.kde.Solid.PowerManagement.WakeState`, Awake only), otherwise logind (`PrepareForSleep`) and the screen
+saver (locked or just resumed: wait). It takes no inhibitor and sets no wakeups. Triggers: 10 s after the user
+came back for accounts last synchronised more than 15 minutes ago, every 15 minutes while awake, 5 s after a
+local change, `Sync()`, a new account, the network coming back. Leaving the awake state, a suspend or the loss of
+the network stops a run. Below 32 MiB of free storage a run stops before it takes over server data
+(state 4).
+
+`contactstore-session.service` starts the service at the start of a session while it follows accounts, when
+KOnlineAccounts is configured, or while vCards wait to be taken over.
 
 ## Building
 
     cmake -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr [-DMOBLIX=ON] && ninja -C build && ctest --test-dir build
 
-Needs Qt 6 (Core, Gui, DBus, Concurrent), KDE Frameworks 6 (People, Contacts, Config, CoreAddons), libphonenumber,
-SQLite and, for the tests, `dbus-run-session`. The tests run on private session buses and start the service of
-the build tree.
+Needs Qt 6 (Core, Gui, DBus, Concurrent, Network), KDE Frameworks 6 (People, Contacts, Config, CoreAddons, DAV),
+libphonenumber, SQLite and, for the tests, `dbus-run-session` and Radicale (the synchronisation test is skipped
+without it). The tests run on private session buses and start the service of the build tree; the
+synchronisation test runs a Radicale server on the loopback interface and plays KOnlineAccounts, PowerDevil,
+the screen saver and logind itself.
 
 Debian packages: `debian/build.sh` (`MOBLIX=1` or `0`).
 

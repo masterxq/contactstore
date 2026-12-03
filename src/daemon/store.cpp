@@ -58,12 +58,13 @@ struct Row {
     QString uid;
     QString href;
     QString vcard;
+    QString photoHash;
 };
 
 Row loadRow(Database &db, qint64 id)
 {
     Row r;
-    Statement q(db, "SELECT addressbook_id, serial, deleted, dirty, uid, href, vcard FROM contacts WHERE id = ?");
+    Statement q(db, "SELECT addressbook_id, serial, deleted, dirty, uid, href, vcard, photo_hash FROM contacts WHERE id = ?");
     q.bind(1, id);
     if (q.step() == Statement::Row) {
         r.found = true;
@@ -74,6 +75,7 @@ Row loadRow(Database &db, qint64 id)
         r.uid = q.text(4);
         r.href = q.text(5);
         r.vcard = q.text(6);
+        r.photoHash = q.text(7);
     }
     return r;
 }
@@ -316,14 +318,16 @@ Store::Result Store::update(qint64 id, const QByteArray &vcard, qint64 expectedS
     if (serial < 0 || !storePhoto(*c, &photo)) {
         return dbError();
     }
-    // base_vcard keeps the server state for the merge of a later conflict.
+    // base_vcard keeps the server state, photo included, for the merge of a
+    // later conflict.
     const bool keepBase = !book.local && !row.href.isEmpty() && !row.dirty;
+    const QString base = keepBase ? QString::fromUtf8(fullVcard(row.vcard, row.photoHash)) : QString();
     Statement q(m_db,
                 "UPDATE contacts SET vcard = ?, display_name = ?, sort_key = ?, primary_phone = ?, primary_email = ?, photo_hash = ?,"
-                " dirty = ?, base_vcard = CASE WHEN ? THEN vcard ELSE base_vcard END, serial = ?, modified = ? WHERE id = ?");
+                " dirty = ?, base_vcard = CASE WHEN ? THEN ? ELSE base_vcard END, serial = ?, modified = ? WHERE id = ?");
     q.bind(1, QString::fromUtf8(c->vcard)).bind(2, c->displayName).bind(3, c->sortKey).bind(4, c->primaryPhone());
-    q.bind(5, c->primaryEmail()).bind(6, photo).bind(7, book.local ? 0 : 1).bind(8, keepBase ? 1 : 0).bind(9, serial);
-    q.bind(10, now()).bind(11, id);
+    q.bind(5, c->primaryEmail()).bind(6, photo).bind(7, book.local ? 0 : 1).bind(8, keepBase ? 1 : 0).bind(9, base).bind(10, serial);
+    q.bind(11, now()).bind(12, id);
     if (!q.run() || !writeIndex(id, *c) || !removeOrphanPhotos() || !t.commit()) {
         return dbError();
     }
@@ -549,11 +553,24 @@ bool Store::hasSyncAccounts()
     return q.step() == Statement::Row;
 }
 
+QByteArray Store::fullVcard(const QString &vcard, const QString &photoHash)
+{
+    if (photoHash.isEmpty()) {
+        return vcard.toUtf8();
+    }
+    Statement q(m_db, "SELECT data, mime FROM photos WHERE hash = ?");
+    q.bind(1, photoHash);
+    if (q.step() != Statement::Row) {
+        return vcard.toUtf8();
+    }
+    return VCard::withPhoto(vcard.toUtf8(), q.blob(0), q.text(1));
+}
+
 QList<Store::Pending> Store::pendingUploads(qint64 addressBook)
 {
     QList<Pending> out;
     Statement q(m_db,
-                "SELECT c.id, c.href, c.etag, c.vcard, c.deleted, c.serial, p.data, p.mime FROM contacts c"
+                "SELECT c.id, c.href, c.etag, c.vcard, c.deleted, c.serial, p.data, p.mime, c.uid FROM contacts c"
                 " LEFT JOIN photos p ON p.hash = c.photo_hash WHERE c.addressbook_id = ? AND c.dirty = 1 ORDER BY c.serial");
     q.bind(1, addressBook);
     while (q.step() == Statement::Row) {
@@ -563,6 +580,7 @@ QList<Store::Pending> Store::pendingUploads(qint64 addressBook)
         p.etag = q.text(2);
         p.deleted = q.int64(4) != 0;
         p.serial = q.int64(5);
+        p.uid = q.text(8);
         if (!p.deleted) {
             p.vcard = q.isNull(6) ? q.text(3).toUtf8() : VCard::withPhoto(q.text(3).toUtf8(), q.blob(6), q.text(7));
         }
@@ -571,75 +589,261 @@ QList<Store::Pending> Store::pendingUploads(qint64 addressBook)
     return out;
 }
 
-Store::Result Store::applyRemote(qint64 addressBook, const QString &href, const QString &etag, const QByteArray &vcard)
+QHash<QString, QString> Store::remoteEtags(qint64 addressBook)
 {
-    std::optional<ParsedContact> c = VCard::parse(vcard);
-    if (!c) {
-        return fail(Error::Invalid, QStringLiteral("not a vCard with contact data: %1").arg(href));
+    QHash<QString, QString> out;
+    Statement q(m_db, "SELECT href, etag FROM contacts WHERE addressbook_id = ? AND href IS NOT NULL AND (deleted = 0 OR dirty = 1)");
+    q.bind(1, addressBook);
+    while (q.step() == Statement::Row) {
+        out.insert(q.text(0), q.text(1));
     }
-    qint64 existing = 0;
+    return out;
+}
+
+bool Store::hasPendingUploads(qint64 addressBook)
+{
+    Statement q(m_db, "SELECT 1 FROM contacts WHERE addressbook_id = ? AND dirty = 1");
+    q.bind(1, addressBook);
+    return q.step() == Statement::Row;
+}
+
+bool Store::writeServerState(qint64 id, qint64 addressBook, const QString &href, const QString &etag, const ParsedContact &c, qint64 serial)
+{
+    QString photo;
+    if (!storePhoto(c, &photo)) {
+        return false;
+    }
+    const qint64 time = now();
+    if (id) {
+        Statement q(m_db,
+                    "UPDATE contacts SET uid = ?, href = ?, etag = ?, vcard = ?, base_vcard = NULL, display_name = ?, sort_key = ?,"
+                    " primary_phone = ?, primary_email = ?, photo_hash = ?, dirty = 0, deleted = 0, serial = ?, modified = ? WHERE id = ?");
+        q.bind(1, c.uid).bind(2, href).bind(3, etag).bind(4, QString::fromUtf8(c.vcard)).bind(5, c.displayName).bind(6, c.sortKey);
+        q.bind(7, c.primaryPhone()).bind(8, c.primaryEmail()).bind(9, photo).bind(10, serial).bind(11, time).bind(12, id);
+        if (!q.run()) {
+            return false;
+        }
+    } else {
+        Statement q(m_db,
+                    "INSERT INTO contacts (addressbook_id, uid, href, etag, vcard, display_name, sort_key, primary_phone, primary_email,"
+                    " photo_hash, dirty, serial, created, modified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)");
+        q.bind(1, addressBook).bind(2, c.uid).bind(3, href).bind(4, etag).bind(5, QString::fromUtf8(c.vcard)).bind(6, c.displayName);
+        q.bind(7, c.sortKey).bind(8, c.primaryPhone()).bind(9, c.primaryEmail()).bind(10, photo).bind(11, serial).bind(12, time);
+        q.bind(13, time);
+        if (!q.run()) {
+            return false;
+        }
+        id = m_db.lastInsertId();
+    }
+    return writeIndex(id, c);
+}
+
+Store::Result Store::applyRemoteItem(qint64 addressBook, const RemoteItem &item, RemoteMode mode, QList<Note> *notes)
+{
+    std::optional<ParsedContact> c = VCard::parse(item.vcard);
+    if (!c) {
+        return fail(Error::Invalid, QStringLiteral("not a vCard with contact data: %1").arg(item.href));
+    }
+    struct Local {
+        qint64 id = 0;
+        QString etag;
+        bool dirty = false;
+        QString vcard;
+        QString base;
+        QString photoHash;
+        QString name;
+        bool linked = true; // false: created here, not uploaded yet
+    } local;
     {
-        Statement q(m_db, "SELECT id, etag, dirty FROM contacts WHERE addressbook_id = ? AND href = ? AND deleted = 0");
-        q.bind(1, addressBook).bind(2, href);
+        Statement q(m_db,
+                    "SELECT id, etag, dirty, vcard, base_vcard, photo_hash, display_name FROM contacts"
+                    " WHERE addressbook_id = ? AND href = ? AND deleted = 0");
+        q.bind(1, addressBook).bind(2, item.href);
         if (q.step() == Statement::Row) {
-            if (q.int64(2) != 0) {
-                return fail(Error::Conflict, QStringLiteral("contact %1 has local changes").arg(q.int64(0)));
-            }
-            if (!etag.isEmpty() && q.text(1) == etag) {
-                Result r;
-                r.id = q.int64(0);
-                return r;
-            }
-            existing = q.int64(0);
+            local = {q.int64(0), q.text(1), q.int64(2) != 0, q.text(3), q.text(4), q.text(5), q.text(6), true};
         }
     }
-    if (uidTaken(m_db, addressBook, c->uid, existing)) {
-        return fail(Error::Conflict, QStringLiteral("UID %1 of %2 is used by another contact").arg(c->uid, href));
+    if (!local.id) {
+        Statement q(m_db,
+                    "SELECT id, href, dirty, vcard, photo_hash, display_name FROM contacts WHERE addressbook_id = ? AND uid = ? AND deleted = 0");
+        q.bind(1, addressBook).bind(2, c->uid);
+        if (q.step() == Statement::Row) {
+            if (!q.text(1).isEmpty() || mode == RemoteMode::Strict) {
+                return fail(Error::Conflict, QStringLiteral("UID %1 of %2 is used by another contact").arg(c->uid, item.href));
+            }
+            local = {q.int64(0), QString(), q.int64(2) != 0, q.text(3), QString(), q.text(4), q.text(5), false};
+        }
+    }
+    Result r;
+    r.id = local.id;
+    if (local.id && local.linked && !item.etag.isEmpty() && local.etag == item.etag) {
+        return r;
+    }
+    if (local.dirty && mode == RemoteMode::Strict) {
+        return fail(Error::Conflict, QStringLiteral("contact %1 has local changes").arg(local.id));
+    }
+    if (!local.id) {
+        Statement tomb(m_db, "SELECT etag FROM contacts WHERE addressbook_id = ? AND href = ? AND deleted = 1 AND dirty = 1");
+        tomb.bind(1, addressBook).bind(2, item.href);
+        if (tomb.step() == Statement::Row && !item.etag.isEmpty() && tomb.text(0) == item.etag) {
+            // Unchanged on the server: the local deletion still goes out.
+            return r;
+        }
+    }
+    const qint64 serial = nextSerial();
+    if (serial < 0) {
+        return dbError();
+    }
+    r.changedContacts = true;
+
+    if (!local.id) {
+        // A local deletion not yet uploaded loses against the server's change:
+        // the tombstone no longer goes out, the contact comes back under its
+        // old id.
+        qint64 restored = 0;
+        {
+            Statement tomb(m_db, "SELECT id FROM contacts WHERE addressbook_id = ? AND href = ? AND deleted = 1 AND dirty = 1");
+            tomb.bind(1, addressBook).bind(2, item.href);
+            if (tomb.step() == Statement::Row) {
+                restored = tomb.int64(0);
+            }
+        }
+        Statement drop(m_db, "UPDATE contacts SET dirty = 0, href = NULL WHERE addressbook_id = ? AND href = ? AND deleted = 1 AND id != ?");
+        drop.bind(1, addressBook).bind(2, item.href).bind(3, restored);
+        if (!drop.run() || !writeServerState(restored, addressBook, item.href, item.etag, *c, serial) || !removeOrphanPhotos()) {
+            return dbError();
+        }
+        r.id = restored ? restored : m_db.lastInsertId();
+        if (restored && notes) {
+            notes->append({r.id, c->displayName, QStringLiteral("deleted here, changed on the server: restored")});
+        }
+        return r;
+    }
+    if (!local.dirty) {
+        if (!writeServerState(local.id, addressBook, item.href, item.etag, *c, serial) || !removeOrphanPhotos()) {
+            return dbError();
+        }
+        return r;
     }
 
+    // Changed on both sides.
+    const QByteArray mine = fullVcard(local.vcard, local.photoHash);
+    const VCard::MergeResult merged = VCard::merge(local.base.toUtf8(), mine, item.vcard);
+    if (!merged.conflicts.isEmpty() && notes) {
+        notes->append({local.id, local.name, merged.conflicts.join(QStringLiteral("; "))});
+    }
+    if (merged.sameAsServer) {
+        if (!writeServerState(local.id, addressBook, item.href, item.etag, *c, serial) || !removeOrphanPhotos()) {
+            return dbError();
+        }
+        return r;
+    }
+    std::optional<ParsedContact> m = VCard::parse(merged.vcard);
+    if (!m) {
+        return fail(Error::Invalid, QStringLiteral("merge of contact %1 gave no vCard").arg(local.id));
+    }
+    QString photo;
+    if (!storePhoto(*m, &photo)) {
+        return dbError();
+    }
+    Statement q(m_db,
+                "UPDATE contacts SET uid = ?, href = ?, etag = ?, vcard = ?, base_vcard = ?, display_name = ?, sort_key = ?, primary_phone = ?,"
+                " primary_email = ?, photo_hash = ?, dirty = 1, serial = ?, modified = ? WHERE id = ?");
+    q.bind(1, m->uid).bind(2, item.href).bind(3, item.etag).bind(4, QString::fromUtf8(m->vcard)).bind(5, QString::fromUtf8(item.vcard));
+    q.bind(6, m->displayName).bind(7, m->sortKey).bind(8, m->primaryPhone()).bind(9, m->primaryEmail()).bind(10, photo).bind(11, serial);
+    q.bind(12, now()).bind(13, local.id);
+    if (!q.run() || !writeIndex(local.id, *m) || !removeOrphanPhotos()) {
+        return dbError();
+    }
+    return r;
+}
+
+Store::Result Store::applyRemoteDeletionItem(qint64 addressBook, const QString &href, bool *changed)
+{
+    // Deleted on both sides: the tombstone needs no upload any more.
+    Statement both(m_db, "UPDATE contacts SET dirty = 0, href = NULL WHERE addressbook_id = ? AND href = ? AND deleted = 1");
+    both.bind(1, addressBook).bind(2, href);
+    if (!both.run()) {
+        return dbError();
+    }
+    Result r;
+    Statement q(m_db, "SELECT id, dirty FROM contacts WHERE addressbook_id = ? AND href = ? AND deleted = 0");
+    q.bind(1, addressBook).bind(2, href);
+    if (q.step() != Statement::Row) {
+        return r;
+    }
+    const qint64 id = q.int64(0);
+    r.id = id;
+    if (q.int64(1) != 0) {
+        // Changed here, deleted there: the local copy wins and is created anew.
+        Statement keep(m_db, "UPDATE contacts SET href = NULL, etag = NULL, base_vcard = NULL WHERE id = ?");
+        keep.bind(1, id);
+        return keep.run() ? r : dbError();
+    }
+    const qint64 serial = nextSerial();
+    Statement tomb(m_db,
+                   "UPDATE contacts SET deleted = 1, dirty = 0, href = NULL, vcard = '', base_vcard = NULL, display_name = '',"
+                   " sort_key = '', primary_phone = NULL, primary_email = NULL, photo_hash = NULL, serial = ?, modified = ?"
+                   " WHERE id = ?");
+    tomb.bind(1, serial).bind(2, now()).bind(3, id);
+    Statement delPhones(m_db, "DELETE FROM phones WHERE contact_id = ?");
+    Statement delEmails(m_db, "DELETE FROM emails WHERE contact_id = ?");
+    delPhones.bind(1, id);
+    delEmails.bind(1, id);
+    if (serial < 0 || !tomb.run() || !delPhones.run() || !delEmails.run() || !removeOrphanPhotos()) {
+        return dbError();
+    }
+    *changed = true;
+    r.changedContacts = true;
+    return r;
+}
+
+Store::Result Store::applyRemoteBatch(qint64 addressBook, const QList<RemoteItem> &items, const QStringList &deletions, QList<Note> *notes)
+{
     Transaction t(m_db);
     if (!t.isActive()) {
         return dbError();
     }
-    QString photo;
-    const qint64 serial = nextSerial();
-    if (serial < 0 || !storePhoto(*c, &photo)) {
+    Result total;
+    for (const RemoteItem &item : items) {
+        const Result r = applyRemoteItem(addressBook, item, RemoteMode::Merge, notes);
+        if (r.error == Error::DiskFull || r.error == Error::Failed) {
+            return r;
+        }
+        if (!r.ok()) {
+            // One broken or clashing card must not stop the address book.
+            if (notes) {
+                notes->append({0, item.href, QStringLiteral("not taken over: ") + r.message});
+            }
+            continue;
+        }
+        total.changedContacts |= r.changedContacts;
+    }
+    for (const QString &href : deletions) {
+        bool changed = false;
+        const Result r = applyRemoteDeletionItem(addressBook, href, &changed);
+        if (!r.ok()) {
+            return r;
+        }
+        total.changedContacts |= changed;
+    }
+    if (!t.commit()) {
         return dbError();
     }
-    const qint64 time = now();
-    qint64 id = existing;
-    if (existing) {
-        Statement q(m_db,
-                    "UPDATE contacts SET uid = ?, etag = ?, vcard = ?, base_vcard = NULL, display_name = ?, sort_key = ?,"
-                    " primary_phone = ?, primary_email = ?, photo_hash = ?, dirty = 0, serial = ?, modified = ? WHERE id = ?");
-        q.bind(1, c->uid).bind(2, etag).bind(3, QString::fromUtf8(c->vcard)).bind(4, c->displayName).bind(5, c->sortKey);
-        q.bind(6, c->primaryPhone()).bind(7, c->primaryEmail()).bind(8, photo).bind(9, serial).bind(10, time).bind(11, id);
-        if (!q.run()) {
-            return dbError();
-        }
-    } else {
-        // A local deletion not yet uploaded loses against the server's change:
-        // the tombstone no longer goes out, the contact comes back.
-        Statement drop(m_db, "UPDATE contacts SET dirty = 0, href = NULL WHERE addressbook_id = ? AND href = ? AND deleted = 1");
-        drop.bind(1, addressBook).bind(2, href);
-        Statement q(m_db,
-                    "INSERT INTO contacts (addressbook_id, uid, href, etag, vcard, display_name, sort_key, primary_phone, primary_email,"
-                    " photo_hash, dirty, serial, created, modified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)");
-        q.bind(1, addressBook).bind(2, c->uid).bind(3, href).bind(4, etag).bind(5, QString::fromUtf8(c->vcard)).bind(6, c->displayName);
-        q.bind(7, c->sortKey).bind(8, c->primaryPhone()).bind(9, c->primaryEmail()).bind(10, photo).bind(11, serial).bind(12, time);
-        q.bind(13, time);
-        if (!drop.run() || !q.run()) {
-            return dbError();
-        }
-        id = m_db.lastInsertId();
-    }
-    if (!writeIndex(id, *c) || !removeOrphanPhotos() || !t.commit()) {
+    return total;
+}
+
+Store::Result Store::applyRemote(qint64 addressBook, const QString &href, const QString &etag, const QByteArray &vcard)
+{
+    Transaction t(m_db);
+    if (!t.isActive()) {
         return dbError();
     }
-    Result r;
-    r.id = id;
-    r.changedContacts = true;
-    return r;
+    const Result r = applyRemoteItem(addressBook, {href, etag, vcard}, RemoteMode::Strict, nullptr);
+    if (!r.ok() || !r.changedContacts) {
+        return r;
+    }
+    return t.commit() ? r : dbError();
 }
 
 Store::Result Store::applyRemoteDeletion(qint64 addressBook, const QString &href)
@@ -648,45 +852,23 @@ Store::Result Store::applyRemoteDeletion(qint64 addressBook, const QString &href
     if (!t.isActive()) {
         return dbError();
     }
+    bool changed = false;
+    const Result r = applyRemoteDeletionItem(addressBook, href, &changed);
+    if (!r.ok()) {
+        return r;
+    }
+    return t.commit() ? r : dbError();
+}
+
+Store::Result Store::unlinkRemote(qint64 id)
+{
+    Statement q(m_db, "UPDATE contacts SET href = NULL, etag = NULL, base_vcard = NULL WHERE id = ? AND deleted = 0");
+    q.bind(1, id);
+    if (!q.run()) {
+        return dbError();
+    }
     Result r;
-    // Deleted on both sides: the tombstone needs no upload any more.
-    Statement both(m_db, "UPDATE contacts SET dirty = 0, href = NULL WHERE addressbook_id = ? AND href = ? AND deleted = 1");
-    both.bind(1, addressBook).bind(2, href);
-    if (!both.run()) {
-        return dbError();
-    }
-    Statement q(m_db, "SELECT id, dirty FROM contacts WHERE addressbook_id = ? AND href = ? AND deleted = 0");
-    q.bind(1, addressBook).bind(2, href);
-    if (q.step() == Statement::Row) {
-        const qint64 id = q.int64(0);
-        r.id = id;
-        if (q.int64(1) != 0) {
-            // Changed here, deleted there: the local copy wins and is created anew.
-            Statement keep(m_db, "UPDATE contacts SET href = NULL, etag = NULL, base_vcard = NULL WHERE id = ?");
-            keep.bind(1, id);
-            if (!keep.run()) {
-                return dbError();
-            }
-        } else {
-            const qint64 serial = nextSerial();
-            Statement tomb(m_db,
-                           "UPDATE contacts SET deleted = 1, dirty = 0, href = NULL, vcard = '', base_vcard = NULL, display_name = '',"
-                           " sort_key = '', primary_phone = NULL, primary_email = NULL, photo_hash = NULL, serial = ?, modified = ?"
-                           " WHERE id = ?");
-            tomb.bind(1, serial).bind(2, now()).bind(3, id);
-            Statement delPhones(m_db, "DELETE FROM phones WHERE contact_id = ?");
-            Statement delEmails(m_db, "DELETE FROM emails WHERE contact_id = ?");
-            delPhones.bind(1, id);
-            delEmails.bind(1, id);
-            if (serial < 0 || !tomb.run() || !delPhones.run() || !delEmails.run() || !removeOrphanPhotos()) {
-                return dbError();
-            }
-            r.changedContacts = true;
-        }
-    }
-    if (!t.commit()) {
-        return dbError();
-    }
+    r.id = id;
     return r;
 }
 
@@ -780,6 +962,137 @@ qint64 Store::idForImportSource(const QString &source)
     Statement q(m_db, "SELECT id FROM contacts WHERE import_source = ?");
     q.bind(1, source);
     return q.step() == Statement::Row ? q.int64(0) : 0;
+}
+
+QList<Store::Account> Store::accounts()
+{
+    QList<Account> out;
+    Statement q(m_db,
+                "SELECT id, kind, koa_id, display_name, icon, enabled, sync_interval, last_sync, sync_state, last_error, sync_note,"
+                " sync_note_time FROM accounts ORDER BY id");
+    while (q.step() == Statement::Row) {
+        Account a;
+        a.id = q.int64(0);
+        a.kind = q.text(1);
+        a.koaId = q.text(2);
+        a.name = q.text(3);
+        a.icon = q.text(4);
+        a.enabled = q.int64(5) != 0;
+        a.syncInterval = q.int64(6);
+        a.lastSync = q.int64(7);
+        a.syncState = int(q.int64(8));
+        a.lastError = q.text(9);
+        a.note = q.text(10);
+        a.noteTime = q.int64(11);
+        out.append(a);
+    }
+    return out;
+}
+
+Store::Account Store::account(qint64 id)
+{
+    const QList<Account> all = accounts();
+    for (const Account &a : all) {
+        if (a.id == id) {
+            return a;
+        }
+    }
+    return Account{};
+}
+
+qint64 Store::accountForKoaId(const QString &koaId)
+{
+    Statement q(m_db, "SELECT id FROM accounts WHERE koa_id = ?");
+    q.bind(1, koaId);
+    return q.step() == Statement::Row ? q.int64(0) : 0;
+}
+
+qint64 Store::accountOfAddressBook(qint64 addressBook)
+{
+    Statement q(m_db, "SELECT account_id FROM addressbooks WHERE id = ?");
+    q.bind(1, addressBook);
+    return q.step() == Statement::Row ? q.int64(0) : 0;
+}
+
+qint64 Store::accountOfContact(qint64 contact)
+{
+    Statement q(m_db, "SELECT b.account_id FROM contacts c JOIN addressbooks b ON b.id = c.addressbook_id WHERE c.id = ?");
+    q.bind(1, contact);
+    return q.step() == Statement::Row ? q.int64(0) : 0;
+}
+
+Store::Result Store::setAccountName(qint64 id, const QString &name)
+{
+    Statement q(m_db, "UPDATE accounts SET display_name = ? WHERE id = ? AND display_name != ?");
+    q.bind(1, name).bind(2, id).bind(3, name);
+    if (!q.run()) {
+        return dbError();
+    }
+    Result r;
+    r.changedAddressBooks = m_db.changes() > 0;
+    return r;
+}
+
+Store::Result Store::setSyncOutcome(qint64 account, int state, const QString &message, qint64 time)
+{
+    Statement q(m_db,
+                state == 0 ? "UPDATE accounts SET sync_state = 0, last_sync = ?, last_error = NULL, last_error_time = NULL WHERE id = ?"
+                           : "UPDATE accounts SET sync_state = ?, last_error = ?, last_error_time = ? WHERE id = ?");
+    if (state == 0) {
+        q.bind(1, time).bind(2, account);
+    } else {
+        q.bind(1, state).bind(2, message).bind(3, time).bind(4, account);
+    }
+    return q.run() ? Result() : dbError();
+}
+
+Store::Result Store::setSyncNote(qint64 account, const QString &note, qint64 time)
+{
+    Statement q(m_db, "UPDATE accounts SET sync_note = ?, sync_note_time = ? WHERE id = ?");
+    q.bind(1, note).bind(2, time).bind(3, account);
+    return q.run() ? Result() : dbError();
+}
+
+QList<Store::AddressBook> Store::addressBooks(qint64 account)
+{
+    QList<AddressBook> out;
+    Statement q(m_db,
+                "SELECT b.id, b.account_id, b.remote_url, b.display_name, b.read_only, b.visible, b.sync_token,"
+                " (SELECT count(*) FROM contacts c WHERE c.addressbook_id = b.id AND c.deleted = 0)"
+                " FROM addressbooks b WHERE ? = 0 OR b.account_id = ? ORDER BY b.id");
+    q.bind(1, account).bind(2, account);
+    while (q.step() == Statement::Row) {
+        AddressBook b;
+        b.id = q.int64(0);
+        b.account = q.int64(1);
+        b.remoteUrl = q.text(2);
+        b.name = q.text(3);
+        b.readOnly = q.int64(4) != 0;
+        b.visible = q.int64(5) != 0;
+        b.syncToken = q.text(6);
+        b.contacts = q.int64(7);
+        out.append(b);
+    }
+    return out;
+}
+
+Store::Result Store::updateAddressBook(qint64 id, const QString &name, bool readOnly)
+{
+    Statement q(m_db, "UPDATE addressbooks SET display_name = ?, read_only = ? WHERE id = ? AND (display_name != ? OR read_only != ?)");
+    q.bind(1, name).bind(2, readOnly ? 1 : 0).bind(3, id).bind(4, name).bind(5, readOnly ? 1 : 0);
+    if (!q.run()) {
+        return dbError();
+    }
+    Result r;
+    r.changedAddressBooks = m_db.changes() > 0;
+    return r;
+}
+
+Store::Result Store::setSyncToken(qint64 addressBook, const QString &syncToken, qint64 time)
+{
+    Statement q(m_db, "UPDATE addressbooks SET sync_token = ?, last_sync = ? WHERE id = ?");
+    q.bind(1, syncToken.isEmpty() ? QString() : syncToken).bind(2, time).bind(3, addressBook);
+    return q.run() ? Result() : dbError();
 }
 
 bool Store::hasFreeSpace(qint64 reserve) const
