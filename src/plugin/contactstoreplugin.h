@@ -46,6 +46,16 @@ public:
     // Synchronous call of the service; the change it made is applied before
     // returning, so the caller's model shows it at once.
     bool call(const QString &method, const QVariantList &args, QVariant *result = nullptr);
+    // Error of the last call that failed (DiskFull, Conflict, ReadOnly,
+    // NotFound, Invalid, Failed), empty after a call that succeeded.
+    QString lastError() const
+    {
+        return m_lastError;
+    }
+    void setLastError(const QString &error)
+    {
+        m_lastError = error;
+    }
 
     static QString uri(qint64 id);
     static qint64 idFromUri(const QString &uri);
@@ -61,6 +71,7 @@ private:
     Reader m_reader;
     QHash<qint64, AddressBookInfo> m_books;
     QCache<QString, QImage> m_pictures;
+    QString m_lastError;
 };
 using SharedPtr = QSharedPointer<Shared>;
 
@@ -146,6 +157,12 @@ public:
     // Contact URIs with this phone number or e-mail address.
     QStringList findByPhoneNumber(const QString &number);
     QStringList findByEmail(const QString &address);
+
+    // Error name of the last change through this data source in this process
+    // that failed (DiskFull, Conflict, ReadOnly, NotFound, Invalid, Failed),
+    // empty after a change that succeeded. Applications call it through the
+    // meta-object system to tell the user why a change failed.
+    Q_INVOKABLE QString lastError() const;
 
 protected:
     KPeople::AllContactsMonitor *createAllContactsMonitor() override;

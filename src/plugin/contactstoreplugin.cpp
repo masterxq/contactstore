@@ -73,8 +73,11 @@ bool Shared::call(const QString &method, const QVariantList &args, QVariant *res
     const QDBusMessage reply = QDBusConnection::sessionBus().call(message, QDBus::Block, CallTimeout);
     if (reply.type() != QDBusMessage::ReplyMessage) {
         qCWarning(CONTACTSTORE_PLUGIN) << method << "failed:" << reply.errorName() << reply.errorMessage();
+        const QString prefix = QLatin1String(Interface) + QLatin1String(".Error.");
+        m_lastError = reply.errorName().startsWith(prefix) ? reply.errorName().mid(prefix.size()) : QStringLiteral("Failed");
         return false;
     }
+    m_lastError.clear();
     if (result && !reply.arguments().isEmpty()) {
         *result = reply.arguments().constFirst();
     }
@@ -367,6 +370,7 @@ qint64 DataSource::create(const QVariantMap &properties)
     const qint64 bookId = book.isEmpty() ? 0 : Shared::addressBookFromUri(book);
     if (!book.isEmpty() && !bookId) {
         qCWarning(CONTACTSTORE_PLUGIN) << "not an address book of this source:" << book;
+        m_shared->setLastError(QStringLiteral("NotFound"));
         return 0;
     }
     QVariant id;
@@ -477,6 +481,11 @@ QStringList DataSource::findByPhoneNumber(const QString &number)
         uris.append(Shared::uri(id));
     }
     return uris;
+}
+
+QString DataSource::lastError() const
+{
+    return m_shared->lastError();
 }
 
 QStringList DataSource::findByEmail(const QString &address)
