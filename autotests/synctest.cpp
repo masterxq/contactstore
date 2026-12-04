@@ -982,6 +982,9 @@ private Q_SLOTS:
 
     void readOnlyAddressBook()
     {
+#ifndef MOBLIX
+        QSKIP("needs a KDAV that reads the privileges of address books");
+#endif
         // An address book the server only lets the user read.
         const QString dir = m_home + QStringLiteral("/radicale/collections/collection-root/") + UserName + QStringLiteral("/system");
         QVERIFY(QDir().mkpath(dir));
