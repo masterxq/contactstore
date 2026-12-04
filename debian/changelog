@@ -1,3 +1,15 @@
+contactstore (0.2.4) unstable; urgency=medium
+
+  * Read-only address books are recognised from their privileges (needs KDAV
+    6.32.0-1+pd1); local changes made in them stay on the phone or give way to
+    the server, the default address book falls back to the phone.
+  * Contacts sort by given and family name without honorific prefixes and
+    suffixes (contact property sortKey).
+  * KPeople plugin: a failed read of the address books no longer hides all
+    contacts.
+
+ -- masterxq <masterxq@users.noreply.github.com>  Sat, 05 Dec 2026 01:00:00 +0100
+
 contactstore (0.2.3) unstable; urgency=medium
 
   * contactstored no longer exits at the end of every synchronisation run.

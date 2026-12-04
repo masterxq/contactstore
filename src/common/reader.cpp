@@ -17,7 +17,7 @@ namespace ContactStore
 
 namespace
 {
-const char contactColumns[] = "c.id, c.addressbook_id, c.serial, c.deleted, c.display_name, c.primary_phone, c.primary_email, c.photo_hash";
+const char contactColumns[] = "c.id, c.addressbook_id, c.serial, c.deleted, c.display_name, c.primary_phone, c.primary_email, c.photo_hash, c.sort_key";
 
 ContactRow rowFrom(const Statement &q)
 {
@@ -30,6 +30,7 @@ ContactRow rowFrom(const Statement &q)
     r.primaryPhone = q.text(5);
     r.primaryEmail = q.text(6);
     r.photoHash = q.text(7);
+    r.sortKey = q.text(8);
     return r;
 }
 
@@ -125,16 +126,17 @@ qint64 Reader::currentSerial()
     return isOpen() ? metaInt(m_db, "serial") : 0;
 }
 
-QHash<qint64, AddressBookInfo> Reader::addressBooks()
+bool Reader::addressBooks(QHash<qint64, AddressBookInfo> *books)
 {
-    QHash<qint64, AddressBookInfo> books;
     if (!isOpen()) {
-        return books;
+        return false;
     }
+    QHash<qint64, AddressBookInfo> out;
     Statement q(m_db,
                 "SELECT b.id, b.account_id, b.display_name, a.kind, a.display_name, a.icon, b.read_only, b.visible AND a.enabled"
                 " FROM addressbooks b JOIN accounts a ON a.id = b.account_id");
-    while (q.step() == Statement::Row) {
+    Statement::Result r;
+    while ((r = q.step()) == Statement::Row) {
         AddressBookInfo b;
         b.id = q.int64(0);
         b.accountId = q.int64(1);
@@ -144,9 +146,13 @@ QHash<qint64, AddressBookInfo> Reader::addressBooks()
         b.accountIcon = q.text(5);
         b.readOnly = q.int64(6) != 0;
         b.visible = q.int64(7) != 0;
-        books.insert(b.id, b);
+        out.insert(b.id, b);
     }
-    return books;
+    if (r != Statement::Done) {
+        return false;
+    }
+    *books = out;
+    return true;
 }
 
 qint64 Reader::defaultAddressBook()

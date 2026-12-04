@@ -8,7 +8,8 @@
 # build. The autotests run during the build.
 #
 # MOBLIX=1 (default): the build for the moblix system. It needs KPeople with
-# address books (libkf6people-dev >= 6.32.0-1+pd1) from the APT registry
+# address books (libkf6people-dev >= 6.32.0-1+pd1) and KDAV with the privileges
+# of address books (libkf6dav-dev >= 6.32.0-1+pd1) from the APT registry
 # codeberg.org/moblix, or from the .deb files in LOCAL_DEBS (absolute path).
 # MOBLIX=0: the build for general systems against Debian's KPeople (build
 # profile pkg.contactstore.nomoblix), version suffix ~nomoblix.
@@ -98,7 +99,7 @@ grep -q '/usr/lib/systemd/user/contactstored.service$' "$W/contents" || fail "$d
 grep -q '/usr/share/dbus-1/services/io.github.masterxq.ContactStore1.service$' "$W/contents" || fail "$deb: no D-Bus service file"
 grep -q '/usr/share/applications/io.github.masterxq.contactstore.desktop$' "$W/contents" || fail "$deb: no desktop entry for KOnlineAccounts"
 if [ "$MOBLIX" = 1 ]; then
-	dpkg-deb -f "$deb" Depends | grep -q 'libkf6peoplebackend6 (>= 6.32.0-1+pd1' || fail "$deb: no dependency on KPeople with address books"
+	dpkg-deb -f "$deb" Depends | grep -qE 'libkf6peoplebackend6 \(>= 6\.32\.0-1\+pd[0-9]+' || fail "$deb: no dependency on KPeople with address books"
 fi
 sha256sum -- contactstore_"$V"_* contactstore_"$V".* > SHA256SUMS."$V"
 cp SHA256SUMS."$V" SHA256SUMS

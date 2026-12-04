@@ -278,6 +278,17 @@ private:
     void upload()
     {
         ++m_uploadPass;
+        if (m_book.readOnly && m_uploadPass == 1 && m_store.hasPendingUploads(m_book.id)) {
+            const Store::Result r = m_store.settleReadOnly(m_book.id, &m_notes);
+            if (!stored(r)) {
+                return;
+            }
+            if (r.changedContacts) {
+                // The server state of the dropped changes comes with a full fetch.
+                m_book.syncToken.clear();
+                Q_EMIT m_engine.contactsChanged();
+            }
+        }
         m_uploads = m_book.readOnly ? QList<Store::Pending>() : m_store.pendingUploads(m_book.id);
         nextUpload();
     }

@@ -25,6 +25,7 @@ struct ContactRow {
     QString primaryPhone;
     QString primaryEmail;
     QString photoHash;
+    QString sortKey;
 };
 
 struct AddressBookInfo {
@@ -72,7 +73,8 @@ public:
     bool changedSince(qint64 serial, QList<ContactRow> *rows, qint64 *newSerial);
 
     qint64 currentSerial();
-    QHash<qint64, AddressBookInfo> addressBooks();
+    // All address books; false (and books untouched) if they could not be read.
+    bool addressBooks(QHash<qint64, AddressBookInfo> *books);
     qint64 defaultAddressBook();
 
     // Full vCard with the original photo embedded, empty if not found.

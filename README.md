@@ -49,8 +49,9 @@ Contact ids are never reused. Phone numbers are indexed in E.164 form (libphonen
 ## KPeople plugin
 
 Contact URIs are `contactstore:/<id>`, address book ids `contactstore:/addressbooks/<id>`. Besides the standard
-properties, contacts have `addressBook`, `addressBookName`, `accountName`, `accountIcon`, `accountKind` and
-`readOnly`. `PictureProperty` is the thumbnail (at most 256 pixels), `VCardProperty` the full vCard with the
+properties, contacts have `addressBook`, `addressBookName`, `accountName`, `accountIcon`, `accountKind`,
+`readOnly` and `sortKey` (given, additional and family name without honorific prefixes and suffixes, case folded;
+the display name for contacts without a name). `PictureProperty` is the thumbnail (at most 256 pixels), `VCardProperty` the full vCard with the
 original photo.
 
 With `MOBLIX` the plugin is a `KPeople::BasePersonsDataSourceV3` (address books, `createContact`, `findContacts`
@@ -86,6 +87,13 @@ in batches of 50 vCards, each batch one transaction. The sync token moves only a
 interrupted run fetches the same changes again. An address book the server answers with an HTTP error is left
 for the next run (`error` in `GetAddressBooks`); the account fails only when none of its address books could be
 synchronised.
+
+An address book whose privileges (`current-user-privilege-set`) do not let the user write is read-only: no new
+contacts, changes or deletions there, and it cannot be the default address book (the default falls back to the
+phone). Local changes it got before it was known as read-only are not uploaded: contacts created on the phone move
+to the address book on the phone, changes and deletions of server contacts are dropped and the server state is
+fetched again (account `note`). KDAV reads these privileges for CardDAV from 6.32.0-1+pd1 on; with an older KDAV
+every address book counts as writable.
 
 When both sides changed a contact, it is merged per property against the last common state: numbers, e-mail
 addresses, postal addresses and other multi-valued properties merge as sets; a property changed on one side

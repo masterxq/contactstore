@@ -165,6 +165,31 @@ QString displayNameOf(const KContacts::Addressee &a)
     return name;
 }
 
+QString sortKeyOf(const KContacts::Addressee &a, const QString &displayName)
+{
+    auto join = [](const KContacts::Addressee &n) {
+        QStringList parts;
+        for (const QString &part : {n.givenName(), n.additionalName(), n.familyName()}) {
+            if (!part.trimmed().isEmpty()) {
+                parts.append(part.simplified());
+            }
+        }
+        return parts.join(QLatin1Char(' '));
+    };
+    QString key = join(a);
+    if (key.isEmpty() && !a.formattedName().trimmed().isEmpty()) {
+        // Only a formatted name: split it as an editor would, which drops
+        // the honorific prefixes and suffixes KContacts knows.
+        KContacts::Addressee parsed;
+        parsed.setNameFromString(a.formattedName().simplified());
+        key = join(parsed);
+    }
+    if (key.isEmpty()) {
+        key = displayName;
+    }
+    return key.toCaseFolded();
+}
+
 }
 
 QString ParsedContact::primaryPhone() const
@@ -317,7 +342,7 @@ std::optional<ParsedContact> parse(const QByteArray &vcard)
     }
 
     c.displayName = displayNameOf(a);
-    c.sortKey = c.displayName.toCaseFolded();
+    c.sortKey = sortKeyOf(a, c.displayName);
 
     const KContacts::PhoneNumber::List numbers = a.phoneNumbers();
     for (const KContacts::PhoneNumber &n : numbers) {

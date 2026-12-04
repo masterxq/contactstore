@@ -30,6 +30,9 @@ struct ParsedContact {
     QByteArray vcard; // CRLF line ends, inline PHOTO removed, UID present
     QString uid;
     QString displayName;
+    // Order of the contact in lists: given name, additional names and family
+    // name without honorific prefixes and suffixes, case folded; the display
+    // name if the contact has no name.
     QString sortKey;
     QList<Phone> phones;
     QList<Email> emails;

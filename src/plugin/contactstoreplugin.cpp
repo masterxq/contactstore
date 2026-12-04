@@ -47,7 +47,11 @@ bool Shared::ensureOpen()
 
 void Shared::reloadAddressBooks()
 {
-    m_books = m_reader.addressBooks();
+    // A failed read keeps the books known so far: with none, every contact
+    // would count as hidden and leave the lists.
+    if (!m_reader.addressBooks(&m_books) && m_reader.isOpen()) {
+        qCWarning(CONTACTSTORE_PLUGIN) << "cannot read the address books of" << m_path;
+    }
 }
 
 QImage Shared::picture(const QString &hash)
@@ -201,6 +205,9 @@ QVariant Contact::customProperty(const QString &key) const
     }
     if (key == QLatin1String("readOnly")) {
         return book.readOnly;
+    }
+    if (key == QLatin1String("sortKey")) {
+        return m_row.sortKey;
     }
     return QVariant();
 }
