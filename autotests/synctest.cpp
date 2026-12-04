@@ -565,11 +565,21 @@ private Q_SLOTS:
         QVERIFY(users.open(QIODevice::WriteOnly));
         users.write((UserName + QLatin1Char(':') + Password + QLatin1Char('\n')).toUtf8());
         users.close();
+        // As owner_only, except for the address book "system", which the
+        // user may only read (as servers generate it, such as Nextcloud's
+        // address book of the users of the instance).
+        QFile rights(dir + QStringLiteral("/rights"));
+        QVERIFY(rights.open(QIODevice::WriteOnly));
+        rights.write("[root]\nuser: .+\ncollection:\npermissions: R\n"
+                     "[principal]\nuser: .+\ncollection: {user}\npermissions: RW\n"
+                     "[system]\nuser: .+\ncollection: {user}/system\npermissions: r\n"
+                     "[own]\nuser: .+\ncollection: {user}/[^/]+\npermissions: rw\n");
+        rights.close();
         QFile config(dir + QStringLiteral("/config"));
         QVERIFY(config.open(QIODevice::WriteOnly));
         config.write(QStringLiteral("[server]\nhosts = 127.0.0.1:%1\n[auth]\ntype = htpasswd\nhtpasswd_filename = %2/users\n"
                                     "htpasswd_encryption = plain\n[storage]\nfilesystem_folder = %2/collections\n"
-                                    "[rights]\ntype = owner_only\n[logging]\nlevel = warning\n")
+                                    "[rights]\ntype = from_file\nfile = %2/rights\n[logging]\nlevel = warning\n")
                          .arg(m_port)
                          .arg(dir)
                          .toUtf8());
@@ -968,6 +978,90 @@ private Q_SLOTS:
         QVERIFY(requestPath("DELETE", QStringLiteral("broken/")) / 100 == 2);
         QCOMPARE(sync(), uint(SyncEngine::Idle));
         QCOMPARE(m_store.addressBooks(m_accountId).size(), 1);
+    }
+
+    void readOnlyAddressBook()
+    {
+        // An address book the server only lets the user read.
+        const QString dir = m_home + QStringLiteral("/radicale/collections/collection-root/") + UserName + QStringLiteral("/system");
+        QVERIFY(QDir().mkpath(dir));
+        QFile props(dir + QStringLiteral("/.Radicale.props"));
+        QVERIFY(props.open(QIODevice::WriteOnly));
+        props.write(R"({"tag": "VADDRESSBOOK", "D:displayname": "System"})");
+        props.close();
+        QFile item(dir + QStringLiteral("/sven.vcf"));
+        QVERIFY(item.open(QIODevice::WriteOnly));
+        item.write(card(QStringLiteral("sven"), QStringLiteral("Sven")));
+        item.close();
+
+        QCOMPARE(sync(), uint(SyncEngine::Idle));
+        const qint64 system = bookByPath(QStringLiteral("system"));
+        QVERIFY(system != 0);
+        auto readOnly = [this, system] {
+            const QList<Store::AddressBook> books = m_store.addressBooks(m_accountId);
+            for (const Store::AddressBook &b : books) {
+                if (b.id == system) {
+                    return b.readOnly;
+                }
+            }
+            return false;
+        };
+        QVERIFY(readOnly());
+        QVERIFY(!m_store.addressBooks(m_accountId).isEmpty());
+        QCOMPARE(namesIn(system), QStringList{QStringLiteral("Sven")});
+        QCOMPARE(m_store.create(system, card(QStringLiteral("nora"), QStringLiteral("Nora"))).error, Store::Error::ReadOnly);
+        QCOMPARE(m_store.setDefaultAddressBook(system).error, Store::Error::ReadOnly);
+
+        // Changes made while the address book was taken as writable (before
+        // its privileges were read): a new contact, a changed and a deleted
+        // server contact, and it was the default address book.
+        QFile second(dir + QStringLiteral("/sara.vcf"));
+        QVERIFY(second.open(QIODevice::WriteOnly));
+        second.write(card(QStringLiteral("sara"), QStringLiteral("Sara")));
+        second.close();
+        QCOMPARE(sync(), uint(SyncEngine::Idle));
+        QCOMPARE(namesIn(system), (QStringList{QStringLiteral("Sara"), QStringLiteral("Sven")}));
+        {
+            Statement writable(m_store.database(), "UPDATE addressbooks SET read_only = 0 WHERE id = ?");
+            writable.bind(1, system);
+            QVERIFY(writable.run());
+        }
+        QVERIFY(m_store.setDefaultAddressBook(system).ok());
+        const Store::Result nora = m_store.create(system, card(QStringLiteral("nora"), QStringLiteral("Nora")));
+        QVERIFY(nora.ok());
+        qint64 sven = 0;
+        qint64 sara = 0;
+        {
+            Statement q(m_store.database(), "SELECT id, display_name FROM contacts WHERE addressbook_id = ? AND deleted = 0");
+            q.bind(1, system);
+            while (q.step() == Statement::Row) {
+                (q.text(1) == QLatin1String("Sven") ? sven : sara) = q.int64(0);
+            }
+        }
+        QVERIFY(sven && sara);
+        QVERIFY(m_store.update(sven, card(QStringLiteral("sven"), QStringLiteral("Sven Changed")), 0).ok());
+        QVERIFY(m_store.remove(sara).ok());
+
+        // The next run reads the privileges again: the new contact stays on
+        // the phone, the server keeps its contacts, nothing is uploaded.
+        QCOMPARE(sync(), uint(SyncEngine::Idle));
+        QVERIFY(readOnly());
+        QCOMPARE(m_store.defaultAddressBook(), LocalAddressBookId);
+        QCOMPARE(namesIn(system), (QStringList{QStringLiteral("Sara"), QStringLiteral("Sven")}));
+        QVERIFY(namesIn(LocalAddressBookId).contains(QStringLiteral("Nora")));
+        QVERIFY(!m_store.hasPendingUploads(system));
+        QCOMPARE(m_engine->addressBookError(system), QString());
+        QCOMPARE(QDir(dir).entryList({QStringLiteral("*.vcf")}), (QStringList{QStringLiteral("sara.vcf"), QStringLiteral("sven.vcf")}));
+        {
+            Statement q(m_store.database(), "SELECT id FROM contacts WHERE display_name = 'Sara' AND deleted = 0");
+            QCOMPARE(q.step(), Statement::Row);
+            QCOMPARE(q.int64(0), sara); // restored under its id
+        }
+
+        QVERIFY(m_store.remove(nora.id).ok());
+        QVERIFY(QDir(dir).removeRecursively());
+        QCOMPARE(sync(), uint(SyncEngine::Idle));
+        QCOMPARE(bookByPath(QStringLiteral("system")), 0);
     }
 
     void requestAccount()

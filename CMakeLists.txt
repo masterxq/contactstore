@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 masterxq
 # SPDX-License-Identifier: BSD-3-Clause
 cmake_minimum_required(VERSION 3.20)
-project(contactstore LANGUAGES CXX VERSION 0.2.3)
+project(contactstore LANGUAGES CXX VERSION 0.2.4)
 
 # MOBLIX: the build for the moblix system. Needs a KPeople with
 # BasePersonsDataSourceV3 (address books, contact lookup).

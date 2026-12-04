@@ -45,6 +45,21 @@ private Q_SLOTS:
         QCOMPARE(VCard::parse("BEGIN:VCARD\r\nVERSION:3.0\r\nTEL:0301234\r\nEND:VCARD\r\n")->displayName, QStringLiteral("0301234"));
     }
 
+    void sortKey()
+    {
+        auto key = [](const QByteArray &lines) {
+            return VCard::parse("BEGIN:VCARD\r\nVERSION:3.0\r\n" + lines + "END:VCARD\r\n")->sortKey;
+        };
+        // Given name first, without the honorific prefix and suffix.
+        QCOMPARE(key("N:Huber;Anna;Maria;Professor;MSc\r\nFN:Professor Anna Maria Huber MSc\r\n"), QStringLiteral("anna maria huber"));
+        QCOMPARE(key("N:Huber;;;;\r\nFN:Dr. Huber\r\n"), QStringLiteral("huber"));
+        // Only a formatted name: split as an editor would.
+        QCOMPARE(key("FN:Dr. Hans Müller\r\n"), QStringLiteral("hans müller"));
+        // No name: the display name.
+        QCOMPARE(key("ORG:Bäckerei Sonne\r\n"), QStringLiteral("bäckerei sonne"));
+        QCOMPARE(key("N:;;;;\r\nORG:Werkstatt\r\n"), QStringLiteral("werkstatt"));
+    }
+
     void invalid()
     {
         QVERIFY(!VCard::parse(""));

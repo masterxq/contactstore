@@ -11,10 +11,13 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QLoggingCategory>
 #include <QRegularExpression>
 #include <QUuid>
 
 #include <sys/statvfs.h>
+
+Q_DECLARE_LOGGING_CATEGORY(CONTACTSTORED)
 
 namespace ContactStore
 {
@@ -101,7 +104,54 @@ bool Store::open(const QString &path, QString *error)
     if (meta(QStringLiteral("home_region")).isEmpty()) {
         setMeta(QStringLiteral("home_region"), PhoneNumbers::systemRegion());
     }
+    if (!updateSortKeys()) {
+        // The old keys still sort; the next start tries again.
+        qCWarning(CONTACTSTORED) << "cannot update the sort keys:" << m_db.errorText();
+    }
     return true;
+}
+
+namespace
+{
+// Version of the definition of contacts.sort_key (ParsedContact::sortKey).
+constexpr int SortKeyVersion = 1;
+}
+
+bool Store::updateSortKeys()
+{
+    if (meta(QStringLiteral("sort_key_version")).toInt() == SortKeyVersion) {
+        return true;
+    }
+    Transaction t(m_db);
+    if (!t.isActive()) {
+        return false;
+    }
+    QList<QPair<qint64, QString>> changed;
+    {
+        Statement q(m_db, "SELECT id, vcard, sort_key FROM contacts WHERE deleted = 0");
+        while (q.step() == Statement::Row) {
+            const std::optional<ParsedContact> c = VCard::parse(q.text(1).toUtf8());
+            if (c && c->sortKey != q.text(2)) {
+                changed.append({q.int64(0), c->sortKey});
+            }
+        }
+    }
+    if (!changed.isEmpty()) {
+        // One serial for all: readers take the new keys as changes.
+        const qint64 serial = nextSerial();
+        if (serial < 0) {
+            return false;
+        }
+        Statement u(m_db, "UPDATE contacts SET sort_key = ?, serial = ? WHERE id = ?");
+        for (const auto &[id, key] : std::as_const(changed)) {
+            u.reset();
+            u.bind(1, key).bind(2, serial).bind(3, id);
+            if (!u.run()) {
+                return false;
+            }
+        }
+    }
+    return setMeta(QStringLiteral("sort_key_version"), QString::number(SortKeyVersion)) && t.commit();
 }
 
 QString Store::meta(const QString &key)
@@ -1085,6 +1135,104 @@ Store::Result Store::updateAddressBook(qint64 id, const QString &name, bool read
     }
     Result r;
     r.changedAddressBooks = m_db.changes() > 0;
+    // New contacts must not go to an address book that takes none.
+    if (readOnly && defaultAddressBook() == id) {
+        if (!setMeta(QStringLiteral("default_addressbook"), QString::number(LocalAddressBookId))) {
+            return dbError();
+        }
+        r.changedAddressBooks = true;
+    }
+    return r;
+}
+
+Store::Result Store::settleReadOnly(qint64 addressBook, QList<Note> *notes)
+{
+    Transaction t(m_db);
+    if (!t.isActive()) {
+        return dbError();
+    }
+    struct Row {
+        qint64 id;
+        QString name;
+        QString href;
+        QString uid;
+        QString vcard;
+        bool deleted;
+    };
+    QList<Row> rows;
+    {
+        Statement q(m_db, "SELECT id, display_name, href, uid, vcard, deleted FROM contacts WHERE addressbook_id = ? AND dirty = 1");
+        q.bind(1, addressBook);
+        while (q.step() == Statement::Row) {
+            rows.append({q.int64(0), q.text(1), q.text(2), q.text(3), q.text(4), q.int64(5) != 0});
+        }
+    }
+    Result r;
+    if (rows.isEmpty()) {
+        return r;
+    }
+    const qint64 serial = nextSerial();
+    if (serial < 0) {
+        return dbError();
+    }
+    bool refetch = false;
+    for (const Row &row : std::as_const(rows)) {
+        if (row.href.isEmpty() && row.deleted) {
+            // Created and deleted here: nothing left to do.
+            Statement q(m_db, "UPDATE contacts SET dirty = 0 WHERE id = ?");
+            q.bind(1, row.id);
+            if (!q.run()) {
+                return dbError();
+            }
+            continue;
+        }
+        if (row.href.isEmpty()) {
+            // Created here and never on the server: it stays on the phone.
+            QString uid = row.uid;
+            QString vcard = row.vcard;
+            if (uidTaken(m_db, LocalAddressBookId, uid, row.id)) {
+                uid = newUid();
+                vcard = QString::fromUtf8(VCard::withUid(vcard.toUtf8(), uid));
+            }
+            Statement q(m_db,
+                        "UPDATE contacts SET addressbook_id = ?, uid = ?, vcard = ?, dirty = 0, etag = NULL, base_vcard = NULL,"
+                        " serial = ?, modified = ? WHERE id = ?");
+            q.bind(1, LocalAddressBookId).bind(2, uid).bind(3, vcard).bind(4, serial).bind(5, now()).bind(6, row.id);
+            if (!q.run()) {
+                return dbError();
+            }
+            if (notes) {
+                notes->append({row.id, row.name, QStringLiteral("the address book is read-only on the server: moved to the phone")});
+            }
+            continue;
+        }
+        // A server contact changed or deleted here: the server keeps its
+        // version, which the next fetch brings back (a deletion as for a
+        // contact deleted here and changed on the server: under its id).
+        Statement q(m_db, row.deleted ? "UPDATE contacts SET etag = '' WHERE id = ?" : "UPDATE contacts SET dirty = 0, etag = '' WHERE id = ?");
+        q.bind(1, row.id);
+        if (!q.run()) {
+            return dbError();
+        }
+        if (notes) {
+            notes->append({row.id,
+                           row.name,
+                           row.deleted ? QStringLiteral("the address book is read-only on the server: deletion not possible")
+                                       : QStringLiteral("the address book is read-only on the server: local change dropped, local: %1").arg(row.vcard)});
+        }
+        refetch = true;
+    }
+    if (refetch) {
+        Statement q(m_db, "UPDATE addressbooks SET sync_token = NULL WHERE id = ?");
+        q.bind(1, addressBook);
+        if (!q.run()) {
+            return dbError();
+        }
+    }
+    if (!t.commit()) {
+        return dbError();
+    }
+    r.changedContacts = true;
     return r;
 }
 

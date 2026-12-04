@@ -147,6 +147,11 @@ public:
         QString name;
         QString text; // what the merge could not keep, or what happened
     };
+    // Local changes of an address book the server does not let us write:
+    // contacts created here move to the local address book, changes and
+    // deletions of server contacts are dropped and the server state is
+    // fetched again (the sync token is cleared). One note per contact.
+    Result settleReadOnly(qint64 addressBook, QList<Note> *notes);
     // Server changes and deletions of one address book in one transaction.
     // A local copy with changes not yet uploaded is merged with the server
     // state (VCard::merge against base_vcard) and stays marked for upload
@@ -205,6 +210,8 @@ private:
     bool storePhoto(const ParsedContact &c, QString *hash);
     bool writeIndex(qint64 id, const ParsedContact &c);
     bool removeOrphanPhotos();
+    // Computes the sort keys again when their definition changed.
+    bool updateSortKeys();
     Result fail(Error error, const QString &message = QString());
     Result dbError();
     PhoneNumbers &phones();

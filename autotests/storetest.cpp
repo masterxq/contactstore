@@ -65,7 +65,8 @@ private Q_SLOTS:
         Reader reader;
         QCOMPARE(reader.open(m_path), Reader::State::Open);
         QCOMPARE(reader.defaultAddressBook(), LocalAddressBookId);
-        const auto books = reader.addressBooks();
+        QHash<qint64, AddressBookInfo> books;
+        QVERIFY(reader.addressBooks(&books));
         QCOMPARE(books.size(), 1);
         QCOMPARE(books.value(1).accountKind, QStringLiteral("local"));
         QVERIFY(books.value(1).visible);
@@ -324,7 +325,9 @@ private Q_SLOTS:
         QVERIFY(m_store->setAccountEnabled(account, false).ok());
         reader.loadAll(&rows, &serial);
         QCOMPARE(rows.size(), 1);
-        QVERIFY(!reader.addressBooks().value(book).visible);
+        QHash<qint64, AddressBookInfo> books;
+        QVERIFY(reader.addressBooks(&books));
+        QVERIFY(!books.value(book).visible);
         QVERIFY(m_store->setAccountEnabled(account, true).ok());
 
         QVERIFY(m_store->setDefaultAddressBook(book).ok());
@@ -401,6 +404,30 @@ private Q_SLOTS:
         QVERIFY(m_store->applyRemoteDeletion(book, QStringLiteral("/a/2.vcf")).changedContacts);
         QCOMPARE(count(*m_store, QStringLiteral("SELECT deleted FROM contacts WHERE id = %1").arg(s2).toLatin1().constData()), 1);
         QCOMPARE(m_store->pendingUploads(book).size(), 1);
+    }
+
+    void sortKeysUpdated()
+    {
+        // Keys of an older definition are computed again when the store opens.
+        const Store::Result r = m_store->create(0, "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Huber;Anna;;Prof.;\r\nFN:Prof. Anna Huber\r\nEND:VCARD\r\n");
+        QVERIFY(r.ok());
+        {
+            Statement old(m_store->database(), "UPDATE contacts SET sort_key = 'prof. anna huber'");
+            QVERIFY(old.run());
+        }
+        QVERIFY(m_store->setMeta(QStringLiteral("sort_key_version"), QStringLiteral("0")));
+        const qint64 serial = m_store->serial();
+        m_store = std::make_unique<Store>();
+        QString error;
+        QVERIFY2(m_store->open(m_path, &error), qPrintable(error));
+        QCOMPARE(count(*m_store, "SELECT count(*) FROM contacts WHERE sort_key = 'anna huber'"), 1);
+        // Readers learn about it as a change.
+        QVERIFY(m_store->serial() > serial);
+        Reader reader;
+        QCOMPARE(reader.open(m_path), Reader::State::Open);
+        ContactRow row;
+        QVERIFY(reader.contact(r.id, &row));
+        QCOMPARE(row.sortKey, QStringLiteral("anna huber"));
     }
 
     void homeRegion()

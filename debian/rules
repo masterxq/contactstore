@@ -18,3 +18,12 @@ endif
 override_dh_auto_configure:
 	dh_auto_configure -- -DMOBLIX=$(MOBLIX) -DBUILD_TESTING=$(TESTING)
 
+# With MOBLIX: KDAV that reads the privileges of address books (read-only
+# address books); the library has the same symbols as Debian's.
+override_dh_gencontrol:
+ifeq ($(MOBLIX),ON)
+	dh_gencontrol -- "-Vmoblix:Depends=libkf6dav6 (>= 6.32.0-1+pd1)"
+else
+	dh_gencontrol
+endif
+
