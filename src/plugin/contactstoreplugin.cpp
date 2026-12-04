@@ -238,8 +238,16 @@ void ContactWatch::reload()
     if (m_present && row.serial == m_row.serial && row.addressBookId == m_row.addressBookId) {
         return;
     }
-    m_present = true;
     m_row = row;
+    if (m_present) {
+        // KPeople keeps the contact object of a person (MetaContact) and
+        // expects the data source to change that object.
+        const AbstractContact::Ptr current = contact();
+        static_cast<Contact *>(current.data())->setRow(row);
+        setContact(current);
+        return;
+    }
+    m_present = true;
     setContact(AbstractContact::Ptr(new Contact(m_shared, row)));
 }
 

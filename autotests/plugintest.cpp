@@ -207,10 +207,14 @@ private Q_SLOTS:
             QCOMPARE(person.contactCustomProperty(AbstractContact::PhoneNumberProperty).toString(), QStringLiteral("0170 5555555"));
         }
 
+        // A person shown while the contact changes follows the change: KPeople
+        // keeps the contact object of a person and expects it to change.
+        const PersonData shown(uri);
         QSignalSpy changed(watch.data(), &ContactMonitor::contactChanged);
         QCOMPARE(call(QStringLiteral("Update"), {u64(id), TestUtil::card(QStringLiteral("Ida B")), u64(0)}).type(), QDBusMessage::ReplyMessage);
         QTRY_COMPARE(changed.size(), 1);
         QCOMPARE(watch->contact()->customProperty(AbstractContact::NameProperty).toString(), QStringLiteral("Ida B"));
+        QCOMPARE(shown.name(), QStringLiteral("Ida B"));
 
         // Hidden with its address book, back when it is shown again.
         QCOMPARE(call(QStringLiteral("SetAddressBookVisible"), {u64(1), false}).type(), QDBusMessage::ReplyMessage);
