@@ -65,6 +65,8 @@ public:
     // Snapshot of all visible contacts and the serial it belongs to, read in
     // one transaction.
     bool loadAll(QList<ContactRow> *rows, qint64 *serial);
+    // One contact, also a tombstone. False if there is no such row.
+    bool contact(qint64 id, ContactRow *row);
     // Rows changed after the given serial, tombstones included. False if
     // tombstones newer than that serial were already purged: reload then.
     bool changedSince(qint64 serial, QList<ContactRow> *rows, qint64 *newSerial);

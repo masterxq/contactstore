@@ -7,11 +7,13 @@
 #include "schema.h"
 #include "testutil.h"
 
+#include <KPeople/PersonData>
 #include <KPeople/PersonPluginManager>
 #include <KPeople/PersonsModel>
 #include <KPeopleBackend/AbstractEditableContact>
 #include <KPeopleBackend/AllContactsMonitor>
 #include <KPeopleBackend/BasePersonsDataSource>
+#include <KPeopleBackend/ContactMonitor>
 
 #include <KPluginFactory>
 #include <KPluginMetaData>
@@ -166,6 +168,40 @@ private Q_SLOTS:
         QCOMPARE(call(QStringLiteral("Update"), {u64(id), TestUtil::card(QStringLiteral("Fiona X")), u64(0)}).type(), QDBusMessage::ReplyMessage);
         QVERIFY(!c->setCustomProperty(AbstractContact::VCardProperty, TestUtil::card(QStringLiteral("Fiona Y"))));
         QTRY_COMPARE(c->customProperty(AbstractContact::NameProperty).toString(), QStringLiteral("Fiona X"));
+    }
+
+    void singleContact()
+    {
+        QDBusMessage r = call(QStringLiteral("Create"), {u64(0), TestUtil::card(QStringLiteral("Ida"), QStringLiteral("0170 5555555"))});
+        QCOMPARE(r.type(), QDBusMessage::ReplyMessage);
+        const qint64 id = r.arguments().at(0).toLongLong();
+        const QString uri = QStringLiteral("contactstore:/%1").arg(id);
+
+        // Read on its own, not filtered from the list of all contacts.
+        const ContactMonitorPtr watch = m_source->contactMonitor(uri);
+        QCOMPARE(watch->metaObject()->className(), "ContactStore::ContactWatch");
+        QVERIFY(watch->contact());
+        QCOMPARE(watch->contact()->customProperty(AbstractContact::NameProperty).toString(), QStringLiteral("Ida"));
+        {
+            const PersonData person(uri);
+            QCOMPARE(person.name(), QStringLiteral("Ida"));
+            QCOMPARE(person.contactCustomProperty(AbstractContact::PhoneNumberProperty).toString(), QStringLiteral("0170 5555555"));
+        }
+
+        QSignalSpy changed(watch.data(), &ContactMonitor::contactChanged);
+        QCOMPARE(call(QStringLiteral("Update"), {u64(id), TestUtil::card(QStringLiteral("Ida B")), u64(0)}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(changed.size(), 1);
+        QCOMPARE(watch->contact()->customProperty(AbstractContact::NameProperty).toString(), QStringLiteral("Ida B"));
+
+        // Hidden with its address book, back when it is shown again.
+        QCOMPARE(call(QStringLiteral("SetAddressBookVisible"), {u64(1), false}).type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY(!watch->contact());
+        QCOMPARE(call(QStringLiteral("SetAddressBookVisible"), {u64(1), true}).type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY(watch->contact());
+
+        QCOMPARE(call(QStringLiteral("Delete"), {u64(id)}).type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY(!watch->contact());
+        QVERIFY(!m_source->contactMonitor(QStringLiteral("contactstore:/987654"))->contact());
     }
 
 #ifdef CONTACTSTORE_KPEOPLE_V3

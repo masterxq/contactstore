@@ -8,6 +8,7 @@
 #include <KPeopleBackend/AbstractEditableContact>
 #include <KPeopleBackend/AllContactsMonitor>
 #include <KPeopleBackend/BasePersonsDataSource>
+#include <KPeopleBackend/ContactMonitor>
 
 #include <QCache>
 #include <QFutureWatcher>
@@ -42,6 +43,10 @@ public:
     bool ensureOpen();
     void reloadAddressBooks();
     QImage picture(const QString &hash);
+    // Whether the row is shown: not deleted, in a visible address book.
+    bool isVisible(const ContactRow &row) const;
+    // Emits storeChanged() from now on for changes of any process.
+    void watchStore();
 
     // Synchronous call of the service; the change it made is applied before
     // returning, so the caller's model shows it at once.
@@ -55,8 +60,15 @@ public:
 
 Q_SIGNALS:
     void refreshRequested();
+    // Contacts or address books changed; the address books are reloaded.
+    void storeChanged();
+
+private Q_SLOTS:
+    void onStoreChanged();
+    void onAddressBooksChanged();
 
 private:
+    bool m_watching = false;
     QString m_path;
     Reader m_reader;
     QHash<qint64, AddressBookInfo> m_books;
@@ -84,6 +96,24 @@ public:
 private:
     SharedPtr m_shared;
     ContactRow m_row;
+};
+
+// One contact, read on its own: lets KPeople::PersonData show a contact
+// without loading all contacts into the process.
+class ContactWatch : public KPeople::ContactMonitor
+{
+    Q_OBJECT
+public:
+    ContactWatch(const SharedPtr &shared, const QString &uri);
+
+private Q_SLOTS:
+    void reload();
+
+private:
+    SharedPtr m_shared;
+    qint64 m_id;
+    ContactRow m_row;
+    bool m_present = false;
 };
 
 class Monitor : public KPeople::AllContactsMonitor
@@ -149,6 +179,7 @@ public:
 
 protected:
     KPeople::AllContactsMonitor *createAllContactsMonitor() override;
+    KPeople::ContactMonitor *createContactMonitor(const QString &contactUri) override;
 
 #ifdef CONTACTSTORE_KPEOPLE_V3
 private Q_SLOTS:
