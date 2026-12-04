@@ -2,6 +2,7 @@ contactstore (0.2.1) unstable; urgency=medium
 
   * KPeople plugin: a single contact is read on its own, PersonData no longer
     loads all contacts into the process.
+  * KPeople plugin: the reason of a failed change is available (lastError).
 
  -- masterxq <masterxq@users.noreply.github.com>  Fri, 04 Dec 2026 14:00:00 +0100
 
