@@ -25,6 +25,10 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("contactstored"));
     app.setApplicationVersion(QStringLiteral(CONTACTSTORE_VERSION));
+    // Every KJob holds an event loop locker: when the last job of a
+    // synchronisation run is gone, the application would quit. The service
+    // decides itself when to end (Service::idle).
+    app.setQuitLockEnabled(false);
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Contact store service"));

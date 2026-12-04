@@ -8,6 +8,7 @@
 
 #include <QCoreApplication>
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
 #include <QDBusError>
 #include <QDBusMetaType>
 #include <QDateTime>
@@ -173,7 +174,14 @@ void Service::Delete(qulonglong id)
 
 void Service::SetDefaultAddressBook(qulonglong id)
 {
-    finish(m_store.setDefaultAddressBook(qint64(id)));
+    const qint64 before = m_store.defaultAddressBook();
+    const Store::Result r = m_store.setDefaultAddressBook(qint64(id));
+    if (r.ok() && before != qint64(id)) {
+        // Only users change the default; the log tells which program asked.
+        const uint pid = calledFromDBus() ? connection().interface()->servicePid(message().service()).value() : 0;
+        qCInfo(CONTACTSTORED) << "default address book" << before << "->" << id << "by pid" << pid;
+    }
+    finish(r);
 }
 
 void Service::SetAddressBookVisible(qulonglong id, bool visible)
@@ -233,6 +241,7 @@ QList<QVariantMap> Service::GetAddressBooks()
             {QStringLiteral("visible"), b.visible},
             {QStringLiteral("isDefault"), b.id == defaultBook},
             {QStringLiteral("contacts"), uint(b.contacts)},
+            {QStringLiteral("error"), m_sync ? m_sync->addressBookError(b.id) : QString()},
         });
     }
     return out;

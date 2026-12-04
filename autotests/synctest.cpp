@@ -34,6 +34,8 @@
 #include <QTest>
 #include <QUrl>
 
+#include <optional>
+
 #include <unistd.h>
 
 using namespace ContactStore;
@@ -232,6 +234,100 @@ Q_SIGNALS:
     Q_SCRIPTABLE void PrepareForSleep(bool start);
 };
 
+// Passes HTTP between KDAV and Radicale and plays servers that refuse
+// sync-collection on some address books (as Nextcloud does for the ones it
+// generates) or fail on them. One upstream connection per client connection;
+// QNetworkAccessManager sends the next request only after the last answer.
+class CardDavProxy : public QObject
+{
+    Q_OBJECT
+
+public:
+    enum class Rule {
+        RefuseSync, // REPORT sync-collection: 403 supported-report
+        Fail, // everything: 500
+    };
+
+    bool listen(int upstreamPort)
+    {
+        m_upstreamPort = upstreamPort;
+        connect(&m_server, &QTcpServer::newConnection, this, &CardDavProxy::accept);
+        return m_server.listen(QHostAddress::LocalHost, 0);
+    }
+    int port() const
+    {
+        return m_server.serverPort();
+    }
+    // Rules by path prefix of the address book.
+    QHash<QString, Rule> rules;
+
+private:
+    void accept()
+    {
+        while (QTcpSocket *client = m_server.nextPendingConnection()) {
+            auto *upstream = new QTcpSocket(client);
+            auto *buffer = new QByteArray;
+            connect(client, &QObject::destroyed, this, [buffer] {
+                delete buffer;
+            });
+            upstream->connectToHost(QHostAddress::LocalHost, quint16(m_upstreamPort));
+            connect(upstream, &QTcpSocket::readyRead, client, [client, upstream] {
+                client->write(upstream->readAll());
+            });
+            connect(upstream, &QTcpSocket::disconnected, client, &QTcpSocket::disconnectFromHost);
+            connect(client, &QTcpSocket::disconnected, client, &QObject::deleteLater);
+            connect(client, &QTcpSocket::readyRead, this, [this, client, upstream, buffer] {
+                buffer->append(client->readAll());
+                forward(client, upstream, buffer);
+            });
+        }
+    }
+
+    void forward(QTcpSocket *client, QTcpSocket *upstream, QByteArray *buffer)
+    {
+        for (;;) {
+            const qsizetype end = buffer->indexOf("\r\n\r\n");
+            if (end < 0) {
+                return;
+            }
+            const QByteArray head = buffer->left(end + 4);
+            qsizetype length = 0;
+            const QList<QByteArray> lines = head.split('\n');
+            for (const QByteArray &line : lines) {
+                if (line.toLower().startsWith("content-length:")) {
+                    length = line.mid(15).trimmed().toLongLong();
+                }
+            }
+            if (buffer->size() < head.size() + length) {
+                return;
+            }
+            const QByteArray request = buffer->left(head.size() + length);
+            buffer->remove(0, request.size());
+            const QList<QByteArray> first = lines.value(0).trimmed().split(' ');
+            const QString path = QUrl::fromPercentEncoding(first.value(1));
+            const QByteArray verb = first.value(0);
+            std::optional<Rule> rule;
+            for (auto it = rules.cbegin(); it != rules.cend(); ++it) {
+                if (path.startsWith(it.key())) {
+                    rule = it.value();
+                }
+            }
+            if (rule == Rule::Fail) {
+                client->write("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n");
+            } else if (rule == Rule::RefuseSync && verb == "REPORT" && request.contains("sync-collection")) {
+                const QByteArray body = R"(<?xml version="1.0" encoding="utf-8"?><d:error xmlns:d="DAV:"><d:supported-report/></d:error>)";
+                client->write("HTTP/1.1 403 Forbidden\r\nContent-Type: application/xml; charset=utf-8\r\nContent-Length: "
+                              + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+            } else {
+                upstream->write(request);
+            }
+        }
+    }
+
+    QTcpServer m_server;
+    int m_upstreamPort = 0;
+};
+
 class SyncTest : public QObject
 {
     Q_OBJECT
@@ -239,6 +335,7 @@ class SyncTest : public QObject
     QString m_home;
     QProcess m_radicale;
     int m_port = 0;
+    CardDavProxy m_proxy;
     QNetworkAccessManager m_nam;
 
     QDBusConnection m_koaBus{QString()};
@@ -258,9 +355,10 @@ class SyncTest : public QObject
 
     // Server side, as another client would see it.
 
-    QUrl serverUrl(const QString &name = QString()) const
+    // path: below the home of the user, e.g. contacts/anna.vcf
+    QUrl serverUrl(const QString &path) const
     {
-        QUrl url(QStringLiteral("http://127.0.0.1:%1/%2/contacts/%3").arg(m_port).arg(UserName, name));
+        QUrl url(QStringLiteral("http://127.0.0.1:%1/%2/%3").arg(m_port).arg(UserName, path));
         url.setUserName(UserName);
         url.setPassword(Password);
         return url;
@@ -268,7 +366,12 @@ class SyncTest : public QObject
 
     int request(const QByteArray &verb, const QString &name, const QByteArray &body = QByteArray(), QByteArray *out = nullptr)
     {
-        QNetworkRequest req(serverUrl(name));
+        return requestPath(verb, QStringLiteral("contacts/") + name, body, out);
+    }
+
+    int requestPath(const QByteArray &verb, const QString &path, const QByteArray &body = QByteArray(), QByteArray *out = nullptr)
+    {
+        QNetworkRequest req(serverUrl(path));
         req.setRawHeader("Authorization", "Basic " + (UserName + QLatin1Char(':') + Password).toUtf8().toBase64());
         if (!body.isEmpty()) {
             req.setHeader(QNetworkRequest::ContentTypeHeader, verb == "PUT" ? QByteArray("text/vcard") : QByteArray("text/xml"));
@@ -290,8 +393,45 @@ class SyncTest : public QObject
 
     bool put(const QString &name, const QByteArray &vcard)
     {
-        const int code = request("PUT", name, vcard);
+        return putPath(QStringLiteral("contacts/") + name, vcard);
+    }
+
+    bool putPath(const QString &path, const QByteArray &vcard)
+    {
+        const int code = requestPath("PUT", path, vcard);
         return code == 201 || code == 204;
+    }
+
+    // A new address book next to contacts/.
+    bool makeAddressBook(const QString &name, const QString &displayName)
+    {
+        const QByteArray body = R"(<?xml version="1.0" encoding="utf-8"?>)"
+                                R"(<d:mkcol xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav"><d:set><d:prop>)"
+                                R"(<d:resourcetype><d:collection/><card:addressbook/></d:resourcetype><d:displayname>)"
+            + displayName.toUtf8() + "</d:displayname></d:prop></d:set></d:mkcol>";
+        return requestPath("MKCOL", name + QLatin1Char('/'), body) == 201;
+    }
+
+    qint64 bookByPath(const QString &name)
+    {
+        const QList<Store::AddressBook> books = m_store.addressBooks(m_accountId);
+        for (const Store::AddressBook &b : books) {
+            if (b.remoteUrl.endsWith(QLatin1Char('/') + name + QLatin1Char('/'))) {
+                return b.id;
+            }
+        }
+        return 0;
+    }
+
+    QStringList namesIn(qint64 book)
+    {
+        QStringList names;
+        Statement q(m_store.database(), "SELECT display_name FROM contacts WHERE addressbook_id = ? AND deleted = 0 ORDER BY display_name");
+        q.bind(1, book);
+        while (q.step() == Statement::Row) {
+            names.append(q.text(0));
+        }
+        return names;
     }
 
     QByteArray serverGet(const QString &name)
@@ -459,7 +599,8 @@ private Q_SLOTS:
         QVERIFY(m_koaBus.isConnected() && m_otherBus.isConnected());
         m_account = new FakeAccount;
         m_account->apps = &m_manager.apps;
-        m_account->url = QStringLiteral("http://127.0.0.1:%1/").arg(m_port);
+        QVERIFY(m_proxy.listen(m_port));
+        m_account->url = QStringLiteral("http://127.0.0.1:%1/").arg(m_proxy.port());
         new FakeCardDav(m_account);
         m_manager.account = m_account;
         QVERIFY(m_koaBus.registerObject(QStringLiteral("/org/kde/KOnlineAccounts"), &m_manager, QDBusConnection::ExportScriptableContents | QDBusConnection::ExportAllProperties));
@@ -510,6 +651,50 @@ private Q_SLOTS:
         QCOMPARE(photo.int64(0), 1);
         QCOMPARE(m_manager.apps.values(), QStringList{QLatin1String(OnlineAccounts::AppId)});
         QVERIFY(m_store.hasSyncAccounts());
+    }
+
+    void serviceKeepsRunning()
+    {
+        // The service process with its own database: a finished run does not
+        // end it, it stays while it follows a synchronised account.
+        const QString program = qEnvironmentVariable("CONTACTSTORED");
+        QVERIFY(QFile::exists(program));
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("XDG_DATA_HOME"), m_home + QStringLiteral("/daemon"));
+        env.insert(QStringLiteral("DBUS_SYSTEM_BUS_ADDRESS"), env.value(QStringLiteral("DBUS_SESSION_BUS_ADDRESS")));
+        QProcess daemon;
+        daemon.setProcessEnvironment(env);
+        daemon.setProcessChannelMode(QProcess::ForwardedChannels);
+        QVERIFY(!QDBusConnection::sessionBus().interface()->isServiceRegistered(QLatin1String(ServiceName)));
+        daemon.start(program, {QStringLiteral("--idle-timeout=1")});
+        QVERIFY(daemon.waitForStarted());
+        // Calls before it owns the name would activate another instance.
+        QTRY_VERIFY(QDBusConnection::sessionBus().interface()->isServiceRegistered(QLatin1String(ServiceName)));
+        QCOMPARE(qint64(QDBusConnection::sessionBus().interface()->servicePid(QLatin1String(ServiceName)).value()), daemon.processId());
+        const auto accounts = [] {
+            QDBusMessage m = QDBusMessage::createMethodCall(QLatin1String(ServiceName), QLatin1String(ObjectPath), QLatin1String(Interface), QStringLiteral("GetAccounts"));
+            const QDBusMessage reply = QDBusConnection::sessionBus().call(m, QDBus::Block, 5000);
+            QList<QVariantMap> out;
+            if (reply.type() == QDBusMessage::ReplyMessage) {
+                reply.arguments().constFirst().value<QDBusArgument>() >> out;
+            }
+            return out;
+        };
+        // Waits for the user (10 s after awake), then synchronises.
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                const QList<QVariantMap> list = accounts();
+                return list.size() == 2 && list.at(1).value(QStringLiteral("lastSync")).toLongLong() > 0
+                    && list.at(1).value(QStringLiteral("state")).toUInt() == SyncEngine::Idle;
+            },
+            40000));
+        QTest::qWait(2500);
+        QCOMPARE(daemon.state(), QProcess::Running);
+        const QString owner = QDBusConnection::sessionBus().interface()->serviceOwner(QLatin1String(ServiceName));
+        QVERIFY(!owner.isEmpty());
+        daemon.terminate();
+        QVERIFY(daemon.waitForFinished(5000));
+        m_manager.apps.remove(owner);
     }
 
     void uploadNew()
@@ -730,6 +915,59 @@ private Q_SLOTS:
         QVERIFY(!localNames().isEmpty());
         m_account->granted = true;
         QCOMPARE(sync(), uint(SyncEngine::Idle));
+    }
+
+    void serverGeneratedAddressBooks()
+    {
+        // One address book without sync-collection (servers generate such
+        // ones), one the server fails on: the first is listed in full, the
+        // second waits for the next run, the account and its other address
+        // books are synchronised.
+        QVERIFY(makeAddressBook(QStringLiteral("recent"), QStringLiteral("Recently contacted")));
+        QVERIFY(makeAddressBook(QStringLiteral("broken"), QStringLiteral("Broken")));
+        QVERIFY(putPath(QStringLiteral("recent/rita.vcf"), card(QStringLiteral("rita"), QStringLiteral("Rita"))));
+        QVERIFY(putPath(QStringLiteral("broken/bob.vcf"), card(QStringLiteral("bob"), QStringLiteral("Bob"))));
+        QVERIFY(put(QStringLiteral("kim.vcf"), card(QStringLiteral("kim"), QStringLiteral("Kim"))));
+        const QString home = QLatin1Char('/') + UserName + QLatin1Char('/');
+        m_proxy.rules.insert(home + QStringLiteral("recent/"), CardDavProxy::Rule::RefuseSync);
+        m_proxy.rules.insert(home + QStringLiteral("broken/"), CardDavProxy::Rule::Fail);
+
+        QCOMPARE(sync(), uint(SyncEngine::Idle));
+        const qint64 recent = bookByPath(QStringLiteral("recent"));
+        const qint64 broken = bookByPath(QStringLiteral("broken"));
+        QVERIFY(recent != 0 && broken != 0);
+        QCOMPARE(namesIn(recent), QStringList{QStringLiteral("Rita")});
+        QCOMPARE(m_engine->addressBookError(recent), QString());
+        QVERIFY2(m_engine->addressBookError(broken).contains(QLatin1String("HTTP 500")), qPrintable(m_engine->addressBookError(broken)));
+        QVERIFY(namesIn(broken).isEmpty());
+        QVERIFY(localNames().contains(QStringLiteral("Kim")));
+        QCOMPARE(m_engine->message(m_accountId), QString());
+        QVERIFY(m_store.account(m_accountId).lastSync > 0);
+
+        // The listing also takes changes and deletions.
+        QVERIFY(putPath(QStringLiteral("recent/rosa.vcf"), card(QStringLiteral("rosa"), QStringLiteral("Rosa"))));
+        QVERIFY(requestPath("DELETE", QStringLiteral("recent/rita.vcf")) / 100 == 2);
+        QCOMPARE(sync(), uint(SyncEngine::Idle));
+        QCOMPARE(namesIn(recent), QStringList{QStringLiteral("Rosa")});
+
+        // Every address book failing fails the account.
+        m_proxy.rules.insert(home + QStringLiteral("contacts/"), CardDavProxy::Rule::Fail);
+        m_proxy.rules.insert(home + QStringLiteral("recent/"), CardDavProxy::Rule::Fail);
+        QCOMPARE(sync(), uint(SyncEngine::Failed));
+        QVERIFY(m_engine->message(m_accountId).contains(QLatin1String("HTTP 500")));
+
+        // The server is back: everything in step, no errors left.
+        m_proxy.rules.clear();
+        QCOMPARE(sync(), uint(SyncEngine::Idle));
+        QCOMPARE(namesIn(broken), QStringList{QStringLiteral("Bob")});
+        QCOMPARE(m_engine->addressBookError(broken), QString());
+        QCOMPARE(m_engine->addressBookError(m_book), QString());
+
+        // Gone on the server, gone here.
+        QVERIFY(requestPath("DELETE", QStringLiteral("recent/")) / 100 == 2);
+        QVERIFY(requestPath("DELETE", QStringLiteral("broken/")) / 100 == 2);
+        QCOMPARE(sync(), uint(SyncEngine::Idle));
+        QCOMPARE(m_store.addressBooks(m_accountId).size(), 1);
     }
 
     void requestAccount()
