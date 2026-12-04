@@ -4,7 +4,9 @@
 [Desktop Entry]
 Type=Application
 Name=Contacts synchronization
+Name[de]=Kontaktabgleich
 Comment=Keeps the contacts on this device in step with CardDAV address books
+Comment[de]=Hält die Kontakte auf diesem Gerät mit CardDAV-Adressbüchern abgeglichen
 Icon=view-pim-contacts
 Exec=@LIBEXEC@/contactstored
 NoDisplay=true

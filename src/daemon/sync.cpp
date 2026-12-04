@@ -111,7 +111,11 @@ public:
     }
 
 Q_SIGNALS:
-    void finished(ContactStore::SyncEngine::State state, const QString &message, const QList<ContactStore::Store::Note> &notes);
+    // bookErrors: address books of the run -> error, empty when it worked.
+    void finished(ContactStore::SyncEngine::State state,
+                  const QString &message,
+                  const QList<ContactStore::Store::Note> &notes,
+                  const QHash<qint64, QString> &bookErrors);
 
 private:
     using Handler = std::function<void(KDAV::DavJobBase *)>;
@@ -152,6 +156,10 @@ private:
         m_timeout.start(m_engine.m_settings.requestTimeoutMs);
     }
 
+    // An HTTP error about one address book ends only that address book: the
+    // others are synchronised. Errors without an answer of the server
+    // (network, timeout), a refused sign-in and errors before the address
+    // books end the run.
     bool jobFailed(KDAV::DavJobBase *job, const QString &what)
     {
         if (!job->error()) {
@@ -163,8 +171,20 @@ private:
             text += QStringLiteral("HTTP %1, ").arg(code);
         }
         text += job->errorString().isEmpty() ? job->errorText() : job->errorString();
-        fail(code == 401 || code == 403 ? SyncEngine::AuthFailed : SyncEngine::Failed, text);
+        if (m_book.id != 0 && code >= 400 && code != 401) {
+            bookFailed(text);
+        } else {
+            fail(code == 401 || code == 403 ? SyncEngine::AuthFailed : SyncEngine::Failed, text);
+        }
         return true;
+    }
+
+    void bookFailed(const QString &message)
+    {
+        qCWarning(CONTACTSTORED).noquote() << "account" << m_account << "address book" << m_book.id << "not synchronised:" << message;
+        m_bookErrors.insert(m_book.id, message);
+        ++m_failedBooks;
+        nextAddressBook();
     }
 
     // Address books
@@ -387,6 +407,9 @@ private:
                 return;
             }
             if (job->error() && code != 401 && (code == 400 || code == 403 || code == 405 || code == 415 || code == 501)) {
+                // No sync-collection on this collection (e.g. address books
+                // a server generates): the listing of all resources.
+                qCInfo(CONTACTSTORED) << "address book" << m_book.id << "refused sync-collection, HTTP" << code << "- listing";
                 list();
                 return;
             }
@@ -410,8 +433,9 @@ private:
     // Servers without sync-collection: the whole listing.
     void list()
     {
+        // No content type filter: KDAV lists CardDAV resources as
+        // text/directory and refuses the job if the filter does not match it.
         auto *job = new KDAV::DavItemsListJob(KDAV::DavUrl(m_collection, KDAV::CardDav), std::make_shared<KDAV::EtagCache>());
-        job->setContentMimeTypes({QStringLiteral("text/vcard"), QStringLiteral("text/x-vcard")});
         run(job, [this](KDAV::DavJobBase *j) {
             auto *job = static_cast<KDAV::DavItemsListJob *>(j);
             if (jobFailed(job, QStringLiteral("listing"))) {
@@ -503,20 +527,32 @@ private:
 
     void bookDone()
     {
+        m_bookErrors.insert(m_book.id, QString());
+        ++m_doneBooks;
         nextAddressBook();
     }
 
+    // The account failed only if none of its address books could be
+    // synchronised.
     void finish()
     {
         forgetCredentials();
-        Q_EMIT finished(SyncEngine::Idle, QString(), m_notes);
+        if (m_failedBooks > 0 && m_doneBooks == 0) {
+            const QString last = m_bookErrors.value(m_book.id);
+            Q_EMIT finished(SyncEngine::Failed,
+                            m_failedBooks == 1 ? last : QStringLiteral("%1 address books failed, last: %2").arg(m_failedBooks).arg(last),
+                            m_notes,
+                            m_bookErrors);
+            return;
+        }
+        Q_EMIT finished(SyncEngine::Idle, QString(), m_notes, m_bookErrors);
     }
 
     void fail(SyncEngine::State state, const QString &message)
     {
         m_timeout.stop();
         forgetCredentials();
-        Q_EMIT finished(state, message, m_notes);
+        Q_EMIT finished(state, message, m_notes, m_bookErrors);
     }
 
     void forgetCredentials()
@@ -547,6 +583,9 @@ private:
     QStringList m_deleted;
     QString m_newToken;
     QList<Store::Note> m_notes;
+    QHash<qint64, QString> m_bookErrors;
+    int m_doneBooks = 0;
+    int m_failedBooks = 0;
 };
 
 SyncEngine::SyncEngine(Store &store, OnlineAccounts &accounts, WakeMonitor &wake, QObject *parent)
@@ -613,6 +652,11 @@ SyncEngine::~SyncEngine()
 void SyncEngine::setSettings(const Settings &settings)
 {
     m_settings = settings;
+}
+
+QString SyncEngine::addressBookError(qint64 addressBook) const
+{
+    return m_bookErrors.value(addressBook);
 }
 
 SyncEngine::State SyncEngine::state(qint64 account) const
@@ -735,11 +779,21 @@ void SyncEngine::kick()
     m_lastAttempt.insert(account, now());
     auto *run = new SyncRun(*this, account, discover);
     m_run = run;
-    connect(run, &SyncRun::finished, this, [this, run](State state, const QString &message, const QList<Store::Note> &notes) {
-        if (run == m_run) {
-            runFinished(state, message, notes);
-        }
-    });
+    connect(run,
+            &SyncRun::finished,
+            this,
+            [this, run](State state, const QString &message, const QList<Store::Note> &notes, const QHash<qint64, QString> &bookErrors) {
+                if (run == m_run) {
+                    for (auto it = bookErrors.cbegin(); it != bookErrors.cend(); ++it) {
+                        if (it.value().isEmpty()) {
+                            m_bookErrors.remove(it.key());
+                        } else {
+                            m_bookErrors.insert(it.key(), it.value());
+                        }
+                    }
+                    runFinished(state, message, notes);
+                }
+            });
     setState(account, Running);
     qCInfo(CONTACTSTORED) << "sync of account" << account << "started";
     run->start();
@@ -824,6 +878,14 @@ void SyncEngine::onAccountRemoved(qint64 account)
     m_status.remove(account);
     m_lastAttempt.remove(account);
     m_lastDiscovery.remove(account);
+    QSet<qint64> books;
+    const QList<Store::AddressBook> all = m_store.addressBooks();
+    for (const Store::AddressBook &b : all) {
+        books.insert(b.id);
+    }
+    m_bookErrors.removeIf([&books](const QHash<qint64, QString>::iterator it) {
+        return !books.contains(it.key());
+    });
     Q_EMIT contactsChanged();
     Q_EMIT addressBooksChanged();
     kick();

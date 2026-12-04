@@ -65,6 +65,9 @@ public:
 
     State state(qint64 account) const;
     QString message(qint64 account) const;
+    // Why the last run could not synchronise the address book; empty if it
+    // worked or did not run since the service started.
+    QString addressBookError(qint64 addressBook) const;
 
     // 0 = all enabled synchronised accounts. False if there is no such account.
     bool requestSync(qint64 account);
@@ -106,6 +109,7 @@ private:
     QHash<qint64, bool> m_discover; // pending account -> look up address books
     QHash<qint64, qint64> m_lastAttempt;
     QHash<qint64, qint64> m_lastDiscovery;
+    QHash<qint64, QString> m_bookErrors; // address book -> error of the last run
     QList<qint64> m_changed;
     QPointer<SyncRun> m_run;
     qint64 m_runAccount = 0;

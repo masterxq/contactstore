@@ -28,7 +28,7 @@ address books of accounts: "On the phone" and, with synchronisation, address boo
 | `SetDefaultAddressBook(t)`, `SetAddressBookVisible(t, b)`, `SetAccountEnabled(t, b)` | |
 | `SetHomeRegion(s)` | region (ISO 3166-1) for numbers without country code; default from the system locale |
 | `GetAccounts() -> aa{sv}` | accounts with synchronisation state: `id`, `kind`, `name`, `icon`, `enabled`, `state`, `message`, `lastSync`, `note`, `noteTime` |
-| `GetAddressBooks() -> aa{sv}` | `id`, `account`, `name`, `readOnly`, `visible`, `isDefault`, `contacts` |
+| `GetAddressBooks() -> aa{sv}` | `id`, `account`, `name`, `readOnly`, `visible`, `isDefault`, `contacts`, `error` (why the last run could not synchronise it, empty otherwise) |
 | `Sync(t account)` | synchronise an account (0: all); waits for the user and the network |
 | `RequestAccount(s parent_window)` | let the user pick or create a CardDAV account in KOnlineAccounts |
 | signal `Changed(t serial)` | contacts changed |
@@ -83,7 +83,9 @@ The service finds the address books of the account (current-user-principal, addr
 every address book in step in both directions with KDAV: local changes go up first (If-Match/If-None-Match),
 then the changes of the server come down (sync-collection, RFC 6578; servers without it are listed in full),
 in batches of 50 vCards, each batch one transaction. The sync token moves only after the last batch, so an
-interrupted run fetches the same changes again.
+interrupted run fetches the same changes again. An address book the server answers with an HTTP error is left
+for the next run (`error` in `GetAddressBooks`); the account fails only when none of its address books could be
+synchronised.
 
 When both sides changed a contact, it is merged per property against the last common state: numbers, e-mail
 addresses, postal addresses and other multi-valued properties merge as sets; a property changed on one side
@@ -100,7 +102,9 @@ the network stops a run. Below 32 MiB of free storage a run stops before it take
 (state 4).
 
 `contactstore-session.service` starts the service at the start of a session while it follows accounts, when
-KOnlineAccounts is configured, or while vCards wait to be taken over.
+KOnlineAccounts is configured, or while vCards wait to be taken over. `contactstore-session.path` starts it
+whenever the KOnlineAccounts configuration changes, so an account granted or removed while the service did not
+run is seen at once.
 
 ## Building
 

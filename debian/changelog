@@ -1,3 +1,17 @@
+contactstore (0.2.3) unstable; urgency=medium
+
+  * contactstored no longer exits at the end of every synchronisation run.
+  * Address books without sync-collection are listed again (the listing
+    failed on a content type filter).
+  * An HTTP error in one address book no longer fails the whole account;
+    GetAddressBooks tells the error of each address book.
+  * Accounts granted or removed in KOnlineAccounts while the service did not
+    run are seen at once (contactstore-session.path).
+  * The journal tells which process changed the default address book.
+  * German name of the entry KOnlineAccounts shows for the service.
+
+ -- masterxq <masterxq@users.noreply.github.com>  Fri, 04 Dec 2026 23:00:00 +0100
+
 contactstore (0.2.2) unstable; urgency=medium
 
   * KPeople plugin: contacts read after a model was created reach the model;

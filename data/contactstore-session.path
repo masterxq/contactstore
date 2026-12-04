@@ -1,0 +1,14 @@
+# Starts contactstored when the configuration of KOnlineAccounts changes: an
+# account granted to it, or removed, while it did not run. A running service
+# hears about it from KOnlineAccounts itself.
+[Unit]
+Description=Start the contact store when online accounts change
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Path]
+PathChanged=%h/.config/konlineaccountsrc
+Unit=contactstore-session.service
+
+[Install]
+WantedBy=graphical-session.target
