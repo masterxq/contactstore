@@ -57,6 +57,11 @@ With `MOBLIX` the plugin is a `KPeople::BasePersonsDataSourceV3` (address books,
 for phone numbers and e-mail addresses, `contactsChanged`, `addressBooksChanged`); this needs a KPeople with these
 additions. Without it the plugin works with every KPeople 6 as a writable data source.
 
+KPeople reports only whether a change worked. Applications that want the reason call `lastError()` on the data
+source object through Qt's meta-object system (`KPeople::PersonPluginManager::dataSource("contactstore")`, no
+link-time dependency): the error name (`DiskFull`, `Conflict`, `ReadOnly`, `NotFound`, `Invalid`, `Failed`) of the
+last change through this data source in the process that failed, empty after one that succeeded.
+
 ## Taking over the KPeople vCard backend
 
 At its start the service takes over the vCards in `$XDG_DATA_HOME/kpeoplevcard` once: all cards of all files go

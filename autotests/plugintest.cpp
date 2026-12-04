@@ -5,6 +5,7 @@
 // contactstored of this build on the private bus.
 
 #include "schema.h"
+#include "sqlite.h"
 #include "testutil.h"
 
 #include <KPeople/PersonData>
@@ -259,6 +260,39 @@ private Q_SLOTS:
         QVERIFY(!m_monitor->contacts().value(uri));
         QVERIFY(!m_source->deleteContact(QStringLiteral("contactstore:/987654")));
         QVERIFY(!m_source->deleteContact(QStringLiteral("vcard:/x")));
+    }
+
+    void lastError()
+    {
+        QString error;
+        // Changed elsewhere since this process read it.
+        QVERIFY(m_source->addContact({{QStringLiteral("vcard"), TestUtil::card(QStringLiteral("Ida"))}}));
+        auto c = AbstractEditableContact::Ptr(static_cast<AbstractEditableContact *>(contactNamed(QStringLiteral("Ida")).data()));
+        QVERIFY(c);
+        const qint64 id = uriNamed(QStringLiteral("Ida")).mid(QStringLiteral("contactstore:/").size()).toLongLong();
+        QCOMPARE(call(QStringLiteral("Update"), {u64(id), TestUtil::card(QStringLiteral("Ida X")), u64(0)}).type(), QDBusMessage::ReplyMessage);
+        QVERIFY(!c->setCustomProperty(AbstractContact::VCardProperty, TestUtil::card(QStringLiteral("Ida Y"))));
+        QVERIFY(QMetaObject::invokeMethod(m_source, "lastError", Qt::DirectConnection, qReturnArg(error)));
+        QCOMPARE(error, QStringLiteral("Conflict"));
+
+        // A read-only address book, as a synchronisation adds it.
+        {
+            Database db;
+            QVERIFY(db.open(databasePath(), Database::Mode::Write));
+            QVERIFY(db.exec("INSERT INTO addressbooks (id, account_id, remote_url, display_name, read_only, visible) VALUES (90, 1, 'https://x/', 'Shared', 1, 0)"));
+        }
+        QVERIFY(!m_source->addContact({{QStringLiteral("vcard"), TestUtil::card(QStringLiteral("Jan"))}, {QStringLiteral("addressBook"), QStringLiteral("contactstore:/addressbooks/90")}}));
+        QVERIFY(QMetaObject::invokeMethod(m_source, "lastError", Qt::DirectConnection, qReturnArg(error)));
+        QCOMPARE(error, QStringLiteral("ReadOnly"));
+        QVERIFY(!m_source->addContact({{QStringLiteral("vcard"), TestUtil::card(QStringLiteral("Jan"))}, {QStringLiteral("addressBook"), QStringLiteral("elsewhere")}}));
+        QVERIFY(QMetaObject::invokeMethod(m_source, "lastError", Qt::DirectConnection, qReturnArg(error)));
+        QCOMPARE(error, QStringLiteral("NotFound"));
+
+        // Cleared by the next change that succeeds.
+        QTRY_VERIFY(!uriNamed(QStringLiteral("Ida X")).isEmpty());
+        QVERIFY(m_source->deleteContact(uriNamed(QStringLiteral("Ida X"))));
+        QVERIFY(QMetaObject::invokeMethod(m_source, "lastError", Qt::DirectConnection, qReturnArg(error)));
+        QVERIFY(error.isEmpty());
     }
 
     void cleanupTestCase()
