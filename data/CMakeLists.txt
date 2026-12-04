@@ -7,4 +7,4 @@ configure_file(io.github.masterxq.contactstore.desktop.in io.github.masterxq.con
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/io.github.masterxq.contactstore.desktop DESTINATION ${KDE_INSTALL_APPDIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/io.github.masterxq.ContactStore1.service DESTINATION ${KDE_INSTALL_DBUSSERVICEDIR})
 install(FILES io.github.masterxq.ContactStore1.xml DESTINATION ${KDE_INSTALL_DBUSINTERFACEDIR})
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/contactstored.service contactstore-session.service DESTINATION ${KDE_INSTALL_SYSTEMDUSERUNITDIR})
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/contactstored.service contactstore-session.service contactstore-session.path DESTINATION ${KDE_INSTALL_SYSTEMDUSERUNITDIR})
