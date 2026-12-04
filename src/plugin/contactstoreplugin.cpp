@@ -295,8 +295,13 @@ void Monitor::initialLoadDone()
         return;
     }
     m_shared->ensureOpen();
+    // Models created before the list was read took contacts() while it was
+    // still empty; they learn about each contact through contactAdded.
     for (const ContactRow &row : s.rows) {
-        m_contacts.insert(Shared::uri(row.id), AbstractContact::Ptr(new Contact(m_shared, row)));
+        const QString uri = Shared::uri(row.id);
+        const AbstractContact::Ptr contact(new Contact(m_shared, row));
+        m_contacts.insert(uri, contact);
+        Q_EMIT contactAdded(uri, contact);
     }
     m_serial = s.serial;
     m_loaded = true;

@@ -23,6 +23,7 @@
 #include <QDBusMessage>
 #include <QDir>
 #include <QImage>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -128,6 +129,23 @@ private Q_SLOTS:
         QCOMPARE(model.rowCount(), 1);
         QCOMPARE(model.index(0, 0).data(PersonsModel::FormattedNameRole).toString(), QStringLiteral("Fiona"));
         QVERIFY(!model.index(0, 0).data(PersonsModel::PhotoRole).isNull());
+    }
+
+    // The first model of a process: the monitor reads the contacts in the
+    // background, after the model has taken the (still empty) list.
+    void personsModelWhileLoading()
+    {
+        m_monitor.reset();
+        PersonsModel model;
+        // Keeps the monitor of this model for the following tests.
+        const auto restore = qScopeGuard([this] {
+            m_monitor = m_source->allContactsMonitor();
+        });
+        QSignalSpy ready(&model, &PersonsModel::modelInitialized);
+        QVERIFY(ready.wait(5000));
+        QCOMPARE(ready.at(0).at(0).toBool(), true);
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.index(0, 0).data(PersonsModel::FormattedNameRole).toString(), QStringLiteral("Fiona"));
     }
 
     void changesFromOtherProcesses()
