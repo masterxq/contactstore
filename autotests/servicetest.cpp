@@ -8,6 +8,7 @@
 #include "schema.h"
 #include "testutil.h"
 
+#include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
@@ -79,7 +80,7 @@ private Q_SLOTS:
         f.write(TestUtil::card(QStringLiteral("Old Friend"), QStringLiteral("+49 30 999999")));
         f.close();
 
-        // What contactstore-import.service sends.
+        // What contactstore-session.service sends.
         QDBusMessage ping = QDBusMessage::createMethodCall(QLatin1String(ServiceName), QLatin1String(ObjectPath),
                                                            QStringLiteral("org.freedesktop.DBus.Peer"), QStringLiteral("Ping"));
         QCOMPARE(QDBusConnection::sessionBus().call(ping, QDBus::Block, 20000).type(), QDBusMessage::ReplyMessage);
@@ -132,6 +133,40 @@ private Q_SLOTS:
         QCOMPARE(call(QStringLiteral("SetAddressBookVisible"), {u64(1), false}).type(), QDBusMessage::ReplyMessage);
         QCOMPARE(call(QStringLiteral("SetAddressBookVisible"), {u64(1), true}).type(), QDBusMessage::ReplyMessage);
         QTRY_COMPARE(books.size(), 2);
+    }
+
+    void accountsAndSync()
+    {
+        // Without KOnlineAccounts there is only the local account.
+        QDBusMessage r = call(QStringLiteral("GetAccounts"), {});
+        QCOMPARE(r.type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(r.signature(), QStringLiteral("aa{sv}"));
+        QList<QVariantMap> accounts;
+        r.arguments().at(0).value<QDBusArgument>() >> accounts;
+        QCOMPARE(accounts.size(), 1);
+        QCOMPARE(accounts.at(0).value(QStringLiteral("id")).toULongLong(), 1u);
+        QCOMPARE(accounts.at(0).value(QStringLiteral("kind")).toString(), QStringLiteral("local"));
+        QCOMPARE(accounts.at(0).value(QStringLiteral("state")).toUInt(), 0u);
+        QCOMPARE(accounts.at(0).value(QStringLiteral("lastSync")).toLongLong(), 0);
+        QVERIFY(accounts.at(0).contains(QStringLiteral("note")));
+
+        r = call(QStringLiteral("GetAddressBooks"), {});
+        QCOMPARE(r.signature(), QStringLiteral("aa{sv}"));
+        QList<QVariantMap> books;
+        r.arguments().at(0).value<QDBusArgument>() >> books;
+        QCOMPARE(books.size(), 1);
+        QCOMPARE(books.at(0).value(QStringLiteral("account")).toULongLong(), 1u);
+        QVERIFY(books.at(0).value(QStringLiteral("isDefault")).toBool());
+        QVERIFY(books.at(0).value(QStringLiteral("visible")).toBool());
+        QVERIFY(!books.at(0).value(QStringLiteral("readOnly")).toBool());
+        QCOMPARE(books.at(0).value(QStringLiteral("contacts")).toUInt(), 1u);
+
+        QCOMPARE(call(QStringLiteral("Sync"), {u64(1)}).errorName(), QStringLiteral("io.github.masterxq.ContactStore1.Error.Invalid"));
+        QCOMPARE(call(QStringLiteral("Sync"), {u64(77)}).errorName(), QStringLiteral("io.github.masterxq.ContactStore1.Error.NotFound"));
+        QCOMPARE(call(QStringLiteral("Sync"), {u64(0)}).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(call(QStringLiteral("RequestAccount"), {QString()}).errorName(), QStringLiteral("io.github.masterxq.ContactStore1.Error.Unavailable"));
+        // Nothing to follow: no marker for the session start.
+        QVERIFY(!QFileInfo::exists(m_data + QStringLiteral("/contactstore/sync-accounts")));
     }
 
     void idleExitAndRestart()

@@ -5,13 +5,16 @@
 // contactstored of this build on the private bus.
 
 #include "schema.h"
+#include "sqlite.h"
 #include "testutil.h"
 
+#include <KPeople/PersonData>
 #include <KPeople/PersonPluginManager>
 #include <KPeople/PersonsModel>
 #include <KPeopleBackend/AbstractEditableContact>
 #include <KPeopleBackend/AllContactsMonitor>
 #include <KPeopleBackend/BasePersonsDataSource>
+#include <KPeopleBackend/ContactMonitor>
 
 #include <KPluginFactory>
 #include <KPluginMetaData>
@@ -168,6 +171,40 @@ private Q_SLOTS:
         QTRY_COMPARE(c->customProperty(AbstractContact::NameProperty).toString(), QStringLiteral("Fiona X"));
     }
 
+    void singleContact()
+    {
+        QDBusMessage r = call(QStringLiteral("Create"), {u64(0), TestUtil::card(QStringLiteral("Ida"), QStringLiteral("0170 5555555"))});
+        QCOMPARE(r.type(), QDBusMessage::ReplyMessage);
+        const qint64 id = r.arguments().at(0).toLongLong();
+        const QString uri = QStringLiteral("contactstore:/%1").arg(id);
+
+        // Read on its own, not filtered from the list of all contacts.
+        const ContactMonitorPtr watch = m_source->contactMonitor(uri);
+        QCOMPARE(watch->metaObject()->className(), "ContactStore::ContactWatch");
+        QVERIFY(watch->contact());
+        QCOMPARE(watch->contact()->customProperty(AbstractContact::NameProperty).toString(), QStringLiteral("Ida"));
+        {
+            const PersonData person(uri);
+            QCOMPARE(person.name(), QStringLiteral("Ida"));
+            QCOMPARE(person.contactCustomProperty(AbstractContact::PhoneNumberProperty).toString(), QStringLiteral("0170 5555555"));
+        }
+
+        QSignalSpy changed(watch.data(), &ContactMonitor::contactChanged);
+        QCOMPARE(call(QStringLiteral("Update"), {u64(id), TestUtil::card(QStringLiteral("Ida B")), u64(0)}).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(changed.size(), 1);
+        QCOMPARE(watch->contact()->customProperty(AbstractContact::NameProperty).toString(), QStringLiteral("Ida B"));
+
+        // Hidden with its address book, back when it is shown again.
+        QCOMPARE(call(QStringLiteral("SetAddressBookVisible"), {u64(1), false}).type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY(!watch->contact());
+        QCOMPARE(call(QStringLiteral("SetAddressBookVisible"), {u64(1), true}).type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY(watch->contact());
+
+        QCOMPARE(call(QStringLiteral("Delete"), {u64(id)}).type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY(!watch->contact());
+        QVERIFY(!m_source->contactMonitor(QStringLiteral("contactstore:/987654"))->contact());
+    }
+
 #ifdef CONTACTSTORE_KPEOPLE_V3
     void addressBooksAndLookup()
     {
@@ -223,6 +260,39 @@ private Q_SLOTS:
         QVERIFY(!m_monitor->contacts().value(uri));
         QVERIFY(!m_source->deleteContact(QStringLiteral("contactstore:/987654")));
         QVERIFY(!m_source->deleteContact(QStringLiteral("vcard:/x")));
+    }
+
+    void lastError()
+    {
+        QString error;
+        // Changed elsewhere since this process read it.
+        QVERIFY(m_source->addContact({{QStringLiteral("vcard"), TestUtil::card(QStringLiteral("Ida"))}}));
+        auto c = AbstractEditableContact::Ptr(static_cast<AbstractEditableContact *>(contactNamed(QStringLiteral("Ida")).data()));
+        QVERIFY(c);
+        const qint64 id = uriNamed(QStringLiteral("Ida")).mid(QStringLiteral("contactstore:/").size()).toLongLong();
+        QCOMPARE(call(QStringLiteral("Update"), {u64(id), TestUtil::card(QStringLiteral("Ida X")), u64(0)}).type(), QDBusMessage::ReplyMessage);
+        QVERIFY(!c->setCustomProperty(AbstractContact::VCardProperty, TestUtil::card(QStringLiteral("Ida Y"))));
+        QVERIFY(QMetaObject::invokeMethod(m_source, "lastError", Qt::DirectConnection, qReturnArg(error)));
+        QCOMPARE(error, QStringLiteral("Conflict"));
+
+        // A read-only address book, as a synchronisation adds it.
+        {
+            Database db;
+            QVERIFY(db.open(databasePath(), Database::Mode::Write));
+            QVERIFY(db.exec("INSERT INTO addressbooks (id, account_id, remote_url, display_name, read_only, visible) VALUES (90, 1, 'https://x/', 'Shared', 1, 0)"));
+        }
+        QVERIFY(!m_source->addContact({{QStringLiteral("vcard"), TestUtil::card(QStringLiteral("Jan"))}, {QStringLiteral("addressBook"), QStringLiteral("contactstore:/addressbooks/90")}}));
+        QVERIFY(QMetaObject::invokeMethod(m_source, "lastError", Qt::DirectConnection, qReturnArg(error)));
+        QCOMPARE(error, QStringLiteral("ReadOnly"));
+        QVERIFY(!m_source->addContact({{QStringLiteral("vcard"), TestUtil::card(QStringLiteral("Jan"))}, {QStringLiteral("addressBook"), QStringLiteral("elsewhere")}}));
+        QVERIFY(QMetaObject::invokeMethod(m_source, "lastError", Qt::DirectConnection, qReturnArg(error)));
+        QCOMPARE(error, QStringLiteral("NotFound"));
+
+        // Cleared by the next change that succeeds.
+        QTRY_VERIFY(!uriNamed(QStringLiteral("Ida X")).isEmpty());
+        QVERIFY(m_source->deleteContact(uriNamed(QStringLiteral("Ida X"))));
+        QVERIFY(QMetaObject::invokeMethod(m_source, "lastError", Qt::DirectConnection, qReturnArg(error)));
+        QVERIFY(error.isEmpty());
     }
 
     void cleanupTestCase()

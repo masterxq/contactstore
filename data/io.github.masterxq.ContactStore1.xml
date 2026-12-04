@@ -11,8 +11,21 @@
   the last serial they saw).
 
   Errors: io.github.masterxq.ContactStore1.Error.DiskFull, .Conflict,
-  .ReadOnly, .NotFound, .Invalid, .Failed. Nothing is written when a call
-  fails.
+  .ReadOnly, .NotFound, .Invalid, .Failed, .Unavailable. Nothing is written
+  when a call fails.
+
+  Accounts: 1 is "On the phone" (kind local, never synchronised). CardDAV
+  accounts (kind carddav) come from KOnlineAccounts once the user grants the
+  service (application io.github.masterxq.contactstore) access to them, and
+  leave with their contacts, without changes on the server, when they are
+  removed there. They are synchronised in both directions only while the
+  user is at the device (display on) and the network is up.
+
+  Synchronisation states: 0 Idle (last run succeeded), 1 Waiting (a run is
+  due and waits for the user or the network), 2 Running, 3 Failed (message
+  says why; retried at the next trigger), 4 DiskFull (stopped for lack of
+  storage, nothing taken over halfway), 5 AuthFailed (KOnlineAccounts denies
+  access or the server rejects the credentials).
 -->
 <node>
   <interface name="io.github.masterxq.ContactStore1">
@@ -51,11 +64,42 @@
     <method name="SetHomeRegion">
       <arg name="region" type="s" direction="in"/>
     </method>
+    <!-- All accounts, "On the phone" first. Keys: id (t), kind (s: local,
+         carddav), name (s), icon (s), enabled (b), state (u), message (s),
+         lastSync (x, Unix time of the last successful run, 0 never),
+         note (s, conflicts the last run with conflicts resolved for the
+         server, empty for none), noteTime (x). -->
+    <method name="GetAccounts">
+      <arg name="accounts" type="aa{sv}" direction="out"/>
+    </method>
+    <!-- All address books, hidden ones included. Keys: id (t), account (t),
+         name (s), readOnly (b), visible (b), isDefault (b), contacts (u). -->
+    <method name="GetAddressBooks">
+      <arg name="addressbooks" type="aa{sv}" direction="out"/>
+    </method>
+    <!-- Synchronises an account, 0 = all enabled CardDAV accounts. Returns at
+         once; the run waits for the user and the network. -->
+    <method name="Sync">
+      <arg name="account" type="t" direction="in"/>
+    </method>
+    <!-- Lets the user pick or create a CardDAV account in KOnlineAccounts for
+         the contacts. parent_window: handle of the calling window as
+         exported for xdg-foreign, or empty. The account arrives with
+         AddressBooksChanged. -->
+    <method name="RequestAccount">
+      <arg name="parent_window" type="s" direction="in"/>
+    </method>
     <!-- Contacts changed; serial is the new meta serial. -->
     <signal name="Changed">
       <arg name="serial" type="t"/>
     </signal>
     <!-- Accounts or address books were added, removed or changed. -->
     <signal name="AddressBooksChanged"/>
+    <!-- The synchronisation state of an account changed. -->
+    <signal name="SyncStateChanged">
+      <arg name="account" type="t"/>
+      <arg name="state" type="u"/>
+      <arg name="message" type="s"/>
+    </signal>
   </interface>
 </node>

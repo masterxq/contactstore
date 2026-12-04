@@ -79,24 +79,93 @@ public:
     Result removeAddressBook(qint64 id);
     bool hasSyncAccounts();
 
+    // Accounts and address books as the D-Bus interface and the
+    // synchronisation see them.
+    struct Account {
+        qint64 id = 0;
+        QString kind;
+        QString koaId;
+        QString name;
+        QString icon;
+        bool enabled = true;
+        qint64 syncInterval = 0; // seconds, 0 = default
+        qint64 lastSync = 0;
+        int syncState = 0; // outcome of the last run, 0 = success
+        QString lastError;
+        QString note;
+        qint64 noteTime = 0;
+    };
+    QList<Account> accounts();
+    Account account(qint64 id); // id 0 if there is none
+    qint64 accountForKoaId(const QString &koaId);
+    qint64 accountOfAddressBook(qint64 addressBook);
+    qint64 accountOfContact(qint64 contact);
+    Result setAccountName(qint64 id, const QString &name);
+    // Outcome of a run: state 0 records a success at time, any other state
+    // the failure with its message.
+    Result setSyncOutcome(qint64 account, int state, const QString &message, qint64 time);
+    Result setSyncNote(qint64 account, const QString &note, qint64 time);
+
+    struct AddressBook {
+        qint64 id = 0;
+        qint64 account = 0;
+        QString remoteUrl;
+        QString name;
+        bool readOnly = false;
+        bool visible = true;
+        QString syncToken;
+        qint64 contacts = 0;
+    };
+    QList<AddressBook> addressBooks(qint64 account = 0); // 0 = all
+    Result updateAddressBook(qint64 id, const QString &name, bool readOnly);
+    // The server state the next run starts from (RFC 6578 sync token).
+    Result setSyncToken(qint64 addressBook, const QString &syncToken, qint64 time);
+    bool hasPendingUploads(qint64 addressBook);
+
     // Synchronisation: server state in, local changes out
     struct Pending {
         qint64 id = 0;
         QString href; // empty: not on the server yet
         QString etag;
         QByteArray vcard; // with photo; empty for a deletion
+        QString uid;
         bool deleted = false;
         qint64 serial = 0; // state that is uploaded
     };
     QList<Pending> pendingUploads(qint64 addressBook);
-    // Inserts or replaces the contact stored under href. Conflict if the local
-    // copy has changes that are not uploaded.
+    // Resources of an address book known locally (tombstones waiting for
+    // their upload included): href -> etag.
+    QHash<QString, QString> remoteEtags(qint64 addressBook);
+
+    struct RemoteItem {
+        QString href;
+        QString etag;
+        QByteArray vcard;
+    };
+    struct Note {
+        qint64 id = 0;
+        QString name;
+        QString text; // what the merge could not keep, or what happened
+    };
+    // Server changes and deletions of one address book in one transaction.
+    // A local copy with changes not yet uploaded is merged with the server
+    // state (VCard::merge against base_vcard) and stays marked for upload
+    // against the new ETag; conflicts the merge resolved for the server, and
+    // local deletions undone by a server change, are reported in notes.
+    // A locally created contact not yet uploaded with the UID of a server
+    // contact becomes that contact (merged without base).
+    Result applyRemoteBatch(qint64 addressBook, const QList<RemoteItem> &items, const QStringList &deletions, QList<Note> *notes);
+    // Single item forms of applyRemoteBatch, which fail with Conflict instead
+    // of merging local changes.
     Result applyRemote(qint64 addressBook, const QString &href, const QString &etag, const QByteArray &vcard);
     Result applyRemoteDeletion(qint64 addressBook, const QString &href);
     // After a successful upload of the state with the given serial: href/etag
     // of the server copy, or a deletion done. A contact changed again since
     // then stays marked for upload.
     Result markUploaded(qint64 id, qint64 serial, const QString &href, const QString &etag);
+    // The server lost the resource of a contact changed here: it is created
+    // anew at the next upload.
+    Result unlinkRemote(qint64 id);
 
     // Import (kpeoplevcard): all cards in one transaction, skipping sources
     // already imported. Returns the ids by source.
@@ -124,6 +193,14 @@ private:
         bool local = false;
     };
     AddressBookState addressBookState(qint64 id);
+    enum class RemoteMode {
+        Strict, // a dirty local copy fails with Conflict
+        Merge,
+    };
+    Result applyRemoteItem(qint64 addressBook, const RemoteItem &item, RemoteMode mode, QList<Note> *notes);
+    Result applyRemoteDeletionItem(qint64 addressBook, const QString &href, bool *changed);
+    bool writeServerState(qint64 id, qint64 addressBook, const QString &href, const QString &etag, const ParsedContact &c, qint64 serial);
+    QByteArray fullVcard(const QString &vcard, const QString &photoHash);
     qint64 nextSerial();
     bool storePhoto(const ParsedContact &c, QString *hash);
     bool writeIndex(qint64 id, const ParsedContact &c);

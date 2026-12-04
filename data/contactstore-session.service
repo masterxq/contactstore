@@ -1,0 +1,18 @@
+# Starts contactstored at the start of a session when it may have work there:
+# it follows synchronised accounts for the whole session, looks for CardDAV
+# accounts granted in KOnlineAccounts while it did not run, and takes over
+# the vCards of the KPeople vCard backend. Without any of that it ends after
+# its idle time; otherwise it only starts on demand.
+[Unit]
+Description=Start the contact store when it has accounts to follow or contacts to take over
+ConditionPathExists=|%h/.local/share/contactstore/sync-accounts
+ConditionPathExists=|%h/.config/konlineaccountsrc
+ConditionDirectoryNotEmpty=|%h/.local/share/kpeoplevcard
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/busctl --user --timeout=120 call io.github.masterxq.ContactStore1 /io/github/masterxq/ContactStore1 org.freedesktop.DBus.Peer Ping
+
+[Install]
+WantedBy=graphical-session.target

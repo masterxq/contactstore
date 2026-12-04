@@ -17,10 +17,11 @@ QString databasePath()
 namespace Schema
 {
 
-// Version 1. Columns marked "sync" are written by the CardDAV synchronisation:
-// href/etag name the resource on the server, dirty marks local changes not yet
-// uploaded, base_vcard keeps the last server state of a dirty contact for the
-// three-way merge, sync_token/ctag track the address book state (RFC 6578).
+// Version 1, upgraded below. The CardDAV synchronisation writes: href/etag
+// (the resource on the server), dirty (local changes not yet uploaded),
+// base_vcard (last server state of a dirty contact, photo included, for the
+// three-way merge), sync_token/ctag (address book state, RFC 6578), and per
+// account the outcome of the last run.
 // Every change to a contact row sets contacts.serial to the incremented
 // meta.serial; deleted rows stay as tombstones (deleted = 1, data cleared)
 // until no reader or upload needs them.
@@ -112,6 +113,16 @@ INSERT INTO meta (key, value) VALUES ('serial', 0), ('min_serial', 0), ('default
 INSERT INTO meta (key, value) VALUES ('schema_version', 1);
 )sql";
 
+// Version 2: outcome of the last synchronisation run of an account
+// (sync_state: 0 ok, otherwise the failure state) and the note about
+// conflicts it resolved.
+static const char upgradeV2[] = R"sql(
+ALTER TABLE accounts ADD COLUMN sync_state INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE accounts ADD COLUMN sync_note TEXT;
+ALTER TABLE accounts ADD COLUMN sync_note_time INTEGER;
+UPDATE meta SET value = 2 WHERE key = 'schema_version';
+)sql";
+
 bool configureWriter(Database &db)
 {
     return db.exec("PRAGMA journal_mode = WAL;"
@@ -155,7 +166,7 @@ bool createOrUpgrade(Database &db, QString *error)
         return false;
     }
     Transaction t(db);
-    if (!t.isActive() || !db.exec(createV1) || !t.commit()) {
+    if (!t.isActive() || (current < 1 && !db.exec(createV1)) || (current < 2 && !db.exec(upgradeV2)) || !t.commit()) {
         if (error) {
             *error = db.errorText();
         }

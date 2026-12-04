@@ -6,6 +6,7 @@
 #include <QByteArray>
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 #include <optional>
 
@@ -57,6 +58,21 @@ QByteArray withPhoto(const QByteArray &vcard, const QByteArray &photo, const QSt
 
 // Case-folded e-mail address for lookups.
 QString foldEmail(const QString &address);
+
+// Three-way merge of a contact changed on both sides, per property against
+// base (the last common state; empty if unknown). Properties that can hold
+// several values (TEL, EMAIL, ADR, ...) merge as sets: additions of both sides
+// stay, a removal counts when the other side kept the value unchanged. Any
+// other property changed on one side only takes that side's value; changed
+// differently on both sides, the server value wins and the local one is
+// reported in conflicts ("NAME: value"). Frame, UID and PRODID come from the
+// server, REV is dropped.
+struct MergeResult {
+    QByteArray vcard;
+    QStringList conflicts;
+    bool sameAsServer = false; // nothing of the local copy is left to upload
+};
+MergeResult merge(const QByteArray &base, const QByteArray &local, const QByteArray &server);
 }
 
 }

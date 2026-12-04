@@ -8,6 +8,7 @@
 #include <KPeopleBackend/AbstractEditableContact>
 #include <KPeopleBackend/AllContactsMonitor>
 #include <KPeopleBackend/BasePersonsDataSource>
+#include <KPeopleBackend/ContactMonitor>
 
 #include <QCache>
 #include <QFutureWatcher>
@@ -42,10 +43,24 @@ public:
     bool ensureOpen();
     void reloadAddressBooks();
     QImage picture(const QString &hash);
+    // Whether the row is shown: not deleted, in a visible address book.
+    bool isVisible(const ContactRow &row) const;
+    // Emits storeChanged() from now on for changes of any process.
+    void watchStore();
 
     // Synchronous call of the service; the change it made is applied before
     // returning, so the caller's model shows it at once.
     bool call(const QString &method, const QVariantList &args, QVariant *result = nullptr);
+    // Error of the last call that failed (DiskFull, Conflict, ReadOnly,
+    // NotFound, Invalid, Failed), empty after a call that succeeded.
+    QString lastError() const
+    {
+        return m_lastError;
+    }
+    void setLastError(const QString &error)
+    {
+        m_lastError = error;
+    }
 
     static QString uri(qint64 id);
     static qint64 idFromUri(const QString &uri);
@@ -55,12 +70,20 @@ public:
 
 Q_SIGNALS:
     void refreshRequested();
+    // Contacts or address books changed; the address books are reloaded.
+    void storeChanged();
+
+private Q_SLOTS:
+    void onStoreChanged();
+    void onAddressBooksChanged();
 
 private:
+    bool m_watching = false;
     QString m_path;
     Reader m_reader;
     QHash<qint64, AddressBookInfo> m_books;
     QCache<QString, QImage> m_pictures;
+    QString m_lastError;
 };
 using SharedPtr = QSharedPointer<Shared>;
 
@@ -84,6 +107,24 @@ public:
 private:
     SharedPtr m_shared;
     ContactRow m_row;
+};
+
+// One contact, read on its own: lets KPeople::PersonData show a contact
+// without loading all contacts into the process.
+class ContactWatch : public KPeople::ContactMonitor
+{
+    Q_OBJECT
+public:
+    ContactWatch(const SharedPtr &shared, const QString &uri);
+
+private Q_SLOTS:
+    void reload();
+
+private:
+    SharedPtr m_shared;
+    qint64 m_id;
+    ContactRow m_row;
+    bool m_present = false;
 };
 
 class Monitor : public KPeople::AllContactsMonitor
@@ -147,8 +188,15 @@ public:
     QStringList findByPhoneNumber(const QString &number);
     QStringList findByEmail(const QString &address);
 
+    // Error name of the last change through this data source in this process
+    // that failed (DiskFull, Conflict, ReadOnly, NotFound, Invalid, Failed),
+    // empty after a change that succeeded. Applications call it through the
+    // meta-object system to tell the user why a change failed.
+    Q_INVOKABLE QString lastError() const;
+
 protected:
     KPeople::AllContactsMonitor *createAllContactsMonitor() override;
+    KPeople::ContactMonitor *createContactMonitor(const QString &contactUri) override;
 
 #ifdef CONTACTSTORE_KPEOPLE_V3
 private Q_SLOTS:

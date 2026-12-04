@@ -21,11 +21,14 @@ endif()
 # The writer; also linked into the tests.
 add_library(contactstored-core STATIC
     daemon/migration.cpp
+    daemon/onlineaccounts.cpp
     daemon/service.cpp
     daemon/store.cpp
+    daemon/sync.cpp
+    daemon/wakemonitor.cpp
 )
 target_include_directories(contactstored-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/daemon)
-target_link_libraries(contactstored-core PUBLIC contactstore-common Qt6::Gui Qt6::DBus KF6::ConfigCore)
+target_link_libraries(contactstored-core PUBLIC contactstore-common Qt6::Gui Qt6::DBus Qt6::Network KF6::ConfigCore KF6::DAV)
 
 add_executable(contactstored daemon/main.cpp)
 target_link_libraries(contactstored PRIVATE contactstored-core)

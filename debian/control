@@ -11,9 +11,11 @@ Build-Depends: debhelper-compat (= 13),
  libkf6contacts-dev,
  libkf6config-dev,
  libkf6coreaddons-dev,
+ libkf6dav-dev,
  libphonenumber-dev,
  libsqlite3-dev,
  dbus-daemon <!nocheck>,
+ radicale <!nocheck>,
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 
@@ -27,3 +29,6 @@ Description: contact database for KPeople applications
  normalises phone numbers, keeps photos apart with list thumbnails and tells
  readers about changes. The KPeople plugin "contactstore" reads the database
  directly. Contacts of the KPeople vCard backend are taken over once.
+ .
+ CardDAV accounts of KOnlineAccounts are synchronised in both directions,
+ only while the user is at the device.

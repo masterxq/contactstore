@@ -65,6 +65,39 @@ QImage Shared::picture(const QString &hash)
     return image;
 }
 
+bool Shared::isVisible(const ContactRow &row) const
+{
+    if (row.deleted) {
+        return false;
+    }
+    const auto it = m_books.constFind(row.addressBookId);
+    return it != m_books.constEnd() && it->visible;
+}
+
+void Shared::watchStore()
+{
+    if (m_watching) {
+        return;
+    }
+    m_watching = true;
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    // No sender: matching the signal must not start the service.
+    bus.connect(QString(), QLatin1String(ObjectPath), QLatin1String(Interface), QStringLiteral("Changed"), this, SLOT(onStoreChanged()));
+    bus.connect(QString(), QLatin1String(ObjectPath), QLatin1String(Interface), QStringLiteral("AddressBooksChanged"), this, SLOT(onAddressBooksChanged()));
+    connect(this, &Shared::refreshRequested, this, &Shared::onStoreChanged);
+}
+
+void Shared::onStoreChanged()
+{
+    Q_EMIT storeChanged();
+}
+
+void Shared::onAddressBooksChanged()
+{
+    reloadAddressBooks();
+    Q_EMIT storeChanged();
+}
+
 bool Shared::call(const QString &method, const QVariantList &args, QVariant *result)
 {
     QDBusMessage message =
@@ -73,8 +106,11 @@ bool Shared::call(const QString &method, const QVariantList &args, QVariant *res
     const QDBusMessage reply = QDBusConnection::sessionBus().call(message, QDBus::Block, CallTimeout);
     if (reply.type() != QDBusMessage::ReplyMessage) {
         qCWarning(CONTACTSTORE_PLUGIN) << method << "failed:" << reply.errorName() << reply.errorMessage();
+        const QString prefix = QLatin1String(Interface) + QLatin1String(".Error.");
+        m_lastError = reply.errorName().startsWith(prefix) ? reply.errorName().mid(prefix.size()) : QStringLiteral("Failed");
         return false;
     }
+    m_lastError.clear();
     if (result && !reply.arguments().isEmpty()) {
         *result = reply.arguments().constFirst();
     }
@@ -178,6 +214,35 @@ bool Contact::setCustomProperty(const QString &key, const QVariant &value)
                           {QVariant::fromValue(qulonglong(m_row.id)), value.toByteArray(), QVariant::fromValue(qulonglong(m_row.serial))});
 }
 
+ContactWatch::ContactWatch(const SharedPtr &shared, const QString &uri)
+    : ContactMonitor(uri)
+    , m_shared(shared)
+    , m_id(Shared::idFromUri(uri))
+{
+    m_shared->watchStore();
+    connect(m_shared.data(), &Shared::storeChanged, this, &ContactWatch::reload);
+    reload();
+}
+
+void ContactWatch::reload()
+{
+    ContactRow row;
+    const bool present = m_shared->ensureOpen() && m_shared->reader().contact(m_id, &row) && m_shared->isVisible(row);
+    if (!present) {
+        if (m_present) {
+            m_present = false;
+            setContact(AbstractContact::Ptr());
+        }
+        return;
+    }
+    if (m_present && row.serial == m_row.serial && row.addressBookId == m_row.addressBookId) {
+        return;
+    }
+    m_present = true;
+    m_row = row;
+    setContact(AbstractContact::Ptr(new Contact(m_shared, row)));
+}
+
 Monitor::Monitor(const SharedPtr &shared)
     : m_shared(shared)
 {
@@ -218,11 +283,7 @@ QMap<QString, AbstractContact::Ptr> Monitor::contacts()
 
 bool Monitor::isVisible(const ContactRow &row) const
 {
-    if (row.deleted) {
-        return false;
-    }
-    const auto it = m_shared->addressBooks().constFind(row.addressBookId);
-    return it != m_shared->addressBooks().constEnd() && it->visible;
+    return m_shared->isVisible(row);
 }
 
 void Monitor::initialLoadDone()
@@ -357,6 +418,14 @@ AllContactsMonitor *DataSource::createAllContactsMonitor()
     return new Monitor(m_shared);
 }
 
+ContactMonitor *DataSource::createContactMonitor(const QString &contactUri)
+{
+    if (!Shared::idFromUri(contactUri)) {
+        return DataSourceBase::createContactMonitor(contactUri);
+    }
+    return new ContactWatch(m_shared, contactUri);
+}
+
 qint64 DataSource::create(const QVariantMap &properties)
 {
     const QByteArray vcard = properties.value(QStringLiteral("vcard")).toByteArray();
@@ -367,6 +436,7 @@ qint64 DataSource::create(const QVariantMap &properties)
     const qint64 bookId = book.isEmpty() ? 0 : Shared::addressBookFromUri(book);
     if (!book.isEmpty() && !bookId) {
         qCWarning(CONTACTSTORE_PLUGIN) << "not an address book of this source:" << book;
+        m_shared->setLastError(QStringLiteral("NotFound"));
         return 0;
     }
     QVariant id;
@@ -477,6 +547,11 @@ QStringList DataSource::findByPhoneNumber(const QString &number)
         uris.append(Shared::uri(id));
     }
     return uris;
+}
+
+QString DataSource::lastError() const
+{
+    return m_shared->lastError();
 }
 
 QStringList DataSource::findByEmail(const QString &address)

@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #include "migration.h"
+#include "onlineaccounts.h"
 #include "schema.h"
 #include "service.h"
 #include "store.h"
+#include "sync.h"
+#include "wakemonitor.h"
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
@@ -75,11 +78,12 @@ int main(int argc, char **argv)
 
     const int idle = parser.value(idleOption).toInt();
     Service service(store, idle > 0 ? idle : 0);
-    if (!service.start()) {
+    if (!service.start(imported > 0)) {
         return 1;
     }
-    if (imported > 0) {
-        service.notifyChanged();
-    }
+    WakeMonitor wake(QDBusConnection::sessionBus(), QDBusConnection::systemBus());
+    OnlineAccounts accounts(store, QDBusConnection::sessionBus());
+    SyncEngine sync(store, accounts, wake);
+    service.setSync(&sync, &accounts);
     return app.exec();
 }

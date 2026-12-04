@@ -8,3 +8,8 @@ Type=dbus
 BusName=io.github.masterxq.ContactStore1
 ExecStart=@LIBEXEC@/contactstored
 Slice=background.slice
+# The synchronisation runs after the user came back to the device; it must
+# not slow down the user interface.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
