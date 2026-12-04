@@ -1,3 +1,11 @@
+contactstore (0.2.2) unstable; urgency=medium
+
+  * KPeople plugin: contacts read after a model was created reach the model;
+    models opened at the start of a process were empty.
+  * KPeople plugin: a person shown while its contact changes shows the change.
+
+ -- masterxq <masterxq@users.noreply.github.com>  Fri, 04 Dec 2026 19:00:00 +0100
+
 contactstore (0.2.1) unstable; urgency=medium
 
   * KPeople plugin: a single contact is read on its own, PersonData no longer

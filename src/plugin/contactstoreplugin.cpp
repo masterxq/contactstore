@@ -238,8 +238,16 @@ void ContactWatch::reload()
     if (m_present && row.serial == m_row.serial && row.addressBookId == m_row.addressBookId) {
         return;
     }
-    m_present = true;
     m_row = row;
+    if (m_present) {
+        // KPeople keeps the contact object of a person (MetaContact) and
+        // expects the data source to change that object.
+        const AbstractContact::Ptr current = contact();
+        static_cast<Contact *>(current.data())->setRow(row);
+        setContact(current);
+        return;
+    }
+    m_present = true;
     setContact(AbstractContact::Ptr(new Contact(m_shared, row)));
 }
 
@@ -295,8 +303,13 @@ void Monitor::initialLoadDone()
         return;
     }
     m_shared->ensureOpen();
+    // Models created before the list was read took contacts() while it was
+    // still empty; they learn about each contact through contactAdded.
     for (const ContactRow &row : s.rows) {
-        m_contacts.insert(Shared::uri(row.id), AbstractContact::Ptr(new Contact(m_shared, row)));
+        const QString uri = Shared::uri(row.id);
+        const AbstractContact::Ptr contact(new Contact(m_shared, row));
+        m_contacts.insert(uri, contact);
+        Q_EMIT contactAdded(uri, contact);
     }
     m_serial = s.serial;
     m_loaded = true;

@@ -23,6 +23,7 @@
 #include <QDBusMessage>
 #include <QDir>
 #include <QImage>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -130,6 +131,23 @@ private Q_SLOTS:
         QVERIFY(!model.index(0, 0).data(PersonsModel::PhotoRole).isNull());
     }
 
+    // The first model of a process: the monitor reads the contacts in the
+    // background, after the model has taken the (still empty) list.
+    void personsModelWhileLoading()
+    {
+        m_monitor.reset();
+        PersonsModel model;
+        // Keeps the monitor of this model for the following tests.
+        const auto restore = qScopeGuard([this] {
+            m_monitor = m_source->allContactsMonitor();
+        });
+        QSignalSpy ready(&model, &PersonsModel::modelInitialized);
+        QVERIFY(ready.wait(5000));
+        QCOMPARE(ready.at(0).at(0).toBool(), true);
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.index(0, 0).data(PersonsModel::FormattedNameRole).toString(), QStringLiteral("Fiona"));
+    }
+
     void changesFromOtherProcesses()
     {
         QSignalSpy added(m_monitor.data(), &AllContactsMonitor::contactAdded);
@@ -189,10 +207,14 @@ private Q_SLOTS:
             QCOMPARE(person.contactCustomProperty(AbstractContact::PhoneNumberProperty).toString(), QStringLiteral("0170 5555555"));
         }
 
+        // A person shown while the contact changes follows the change: KPeople
+        // keeps the contact object of a person and expects it to change.
+        const PersonData shown(uri);
         QSignalSpy changed(watch.data(), &ContactMonitor::contactChanged);
         QCOMPARE(call(QStringLiteral("Update"), {u64(id), TestUtil::card(QStringLiteral("Ida B")), u64(0)}).type(), QDBusMessage::ReplyMessage);
         QTRY_COMPARE(changed.size(), 1);
         QCOMPARE(watch->contact()->customProperty(AbstractContact::NameProperty).toString(), QStringLiteral("Ida B"));
+        QCOMPARE(shown.name(), QStringLiteral("Ida B"));
 
         // Hidden with its address book, back when it is shown again.
         QCOMPARE(call(QStringLiteral("SetAddressBookVisible"), {u64(1), false}).type(), QDBusMessage::ReplyMessage);
