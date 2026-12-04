@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 masterxq
 # SPDX-License-Identifier: BSD-3-Clause
 # The Debian packages for arm64, built by debian/build.sh (autotests included)
-# on every push to main and on request (Actions, "Run workflow"): the build
+# on every push to main, for pull requests and on request (Actions, "Run workflow"): the build
 # for the moblix system (MOBLIX=1, KPeople with address books from the APT
 # registry codeberg.org/moblix) and the build for general systems (MOBLIX=0,
 # Debian's KPeople, version suffix ~nomoblix). A build of main publishes the
@@ -14,6 +14,7 @@ name: deb
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -52,7 +53,7 @@ jobs:
 
   registry:
     needs: deb
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     uses: masterxq/pocket-debs/.github/workflows/registry.yml@main
     with:
       artefakte: 'contactstore_*'
