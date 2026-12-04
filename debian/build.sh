@@ -65,6 +65,9 @@ trap "chown -R \$HUID:\$HGID /out /b" EXIT
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 cd /b/contactstore-$V
 if [ "$MOBLIX" = 1 ] && [ -z "$(ls /b/local)" ]; then
+	# The registry is reached over https: certificates first, or apt skips it.
+	apt-get update -qq > /tmp/apt.log 2>&1 || { tail -20 /tmp/apt.log; exit 1; }
+	apt-get install -y -qq --no-install-recommends ca-certificates >> /tmp/apt.log 2>&1 || { tail -20 /tmp/apt.log; exit 1; }
 	# Only the KPeople build of the registry is needed; everything else comes from Debian.
 	cp debian/moblix-registry.asc /usr/share/keyrings/moblix-registry.asc
 	printf "Types: deb\nURIs: https://codeberg.org/api/packages/moblix/debian\nSuites: testing\nComponents: main\nSigned-By: /usr/share/keyrings/moblix-registry.asc\n" \
