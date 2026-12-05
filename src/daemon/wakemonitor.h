@@ -14,7 +14,7 @@ namespace ContactStore
 
 /*
  * Tells whether the user is at the device: the only time the service may use
- * the network. With MOBLIX it follows the wake state of PowerDevil
+ * the network. With TUXLING it follows the wake state of PowerDevil
  * (org.kde.Solid.PowerManagement.WakeState: Awake, Dark, Suspending) while
  * PowerDevil offers it. Otherwise: awake unless logind prepares for sleep or
  * the screen is locked (org.freedesktop.ScreenSaver); after a resume only

@@ -6,13 +6,13 @@ Build-Depends: debhelper-compat (= 13),
  cmake,
  extra-cmake-modules,
  qt6-base-dev,
- libkf6people-dev (>= 6.32.0-1+pd1) <!pkg.contactstore.nomoblix>,
- libkf6people-dev <pkg.contactstore.nomoblix>,
+ libkf6people-dev (>= 6.32.0-1+pd1) <!pkg.contactstore.notuxling>,
+ libkf6people-dev <pkg.contactstore.notuxling>,
  libkf6contacts-dev,
  libkf6config-dev,
  libkf6coreaddons-dev,
- libkf6dav-dev (>= 6.32.0-1+pd1) <!pkg.contactstore.nomoblix>,
- libkf6dav-dev <pkg.contactstore.nomoblix>,
+ libkf6dav-dev (>= 6.32.0-1+pd1) <!pkg.contactstore.notuxling>,
+ libkf6dav-dev <pkg.contactstore.notuxling>,
  libphonenumber-dev,
  libsqlite3-dev,
  dbus-daemon <!nocheck>,
@@ -22,7 +22,7 @@ Rules-Requires-Root: no
 
 Package: contactstore
 Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}, ${moblix:Depends}
+Depends: ${shlibs:Depends}, ${misc:Depends}, ${tuxling:Depends}
 Description: contact database for KPeople applications
  One SQLite database for the contacts of all applications that use KPeople
  (contacts, dialer, messages). The service contactstored (D-Bus

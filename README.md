@@ -54,7 +54,7 @@ properties, contacts have `addressBook`, `addressBookName`, `accountName`, `acco
 the display name for contacts without a name). `PictureProperty` is the thumbnail (at most 256 pixels), `VCardProperty` the full vCard with the
 original photo.
 
-With `MOBLIX` the plugin is a `KPeople::BasePersonsDataSourceV3` (address books, `createContact`, `findContacts`
+With `TUXLING` the plugin is a `KPeople::BasePersonsDataSourceV3` (address books, `createContact`, `findContacts`
 for phone numbers and e-mail addresses, `contactsChanged`, `addressBooksChanged`); this needs a KPeople with these
 additions. Without it the plugin works with every KPeople 6 as a writable data source.
 
@@ -101,7 +101,7 @@ takes that side; changed differently on both sides, the server wins and the acco
 `note`, details in the journal). A contact deleted here and changed on the server comes back; one changed here
 and deleted on the server is uploaded again.
 
-It runs only while the user is at the device: with `MOBLIX` it follows the wake state of PowerDevil
+It runs only while the user is at the device: with `TUXLING` it follows the wake state of PowerDevil
 (`org.kde.Solid.PowerManagement.WakeState`, Awake only), otherwise logind (`PrepareForSleep`) and the screen
 saver (locked or just resumed: wait). It takes no inhibitor and sets no wakeups. Triggers: 10 s after the user
 came back for accounts last synchronised more than 15 minutes ago, every 15 minutes while awake, 5 s after a
@@ -116,7 +116,7 @@ run is seen at once.
 
 ## Building
 
-    cmake -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr [-DMOBLIX=ON] && ninja -C build && ctest --test-dir build
+    cmake -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr [-DTUXLING=ON] && ninja -C build && ctest --test-dir build
 
 Needs Qt 6 (Core, Gui, DBus, Concurrent, Network), KDE Frameworks 6 (People, Contacts, Config, CoreAddons, DAV),
 libphonenumber, SQLite and, for the tests, `dbus-run-session` and Radicale (the synchronisation test is skipped
@@ -124,7 +124,7 @@ without it). The tests run on private session buses and start the service of the
 synchronisation test runs a Radicale server on the loopback interface and plays KOnlineAccounts, PowerDevil,
 the screen saver and logind itself.
 
-Debian packages: `debian/build.sh` (`MOBLIX=1` or `0`).
+Debian packages: `debian/build.sh` (`TUXLING=1` or `0`).
 
 ## License
 

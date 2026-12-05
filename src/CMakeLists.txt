@@ -14,8 +14,8 @@ set_target_properties(contactstore-common PROPERTIES POSITION_INDEPENDENT_CODE O
 target_include_directories(contactstore-common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/common)
 target_link_libraries(contactstore-common PUBLIC Qt6::Core KF6::Contacts SQLite3::SQLite3 PRIVATE PhoneNumber::PhoneNumber)
 target_compile_definitions(contactstore-common PUBLIC CONTACTSTORE_VERSION="${PROJECT_VERSION}")
-if(MOBLIX)
-    target_compile_definitions(contactstore-common PUBLIC MOBLIX CONTACTSTORE_KPEOPLE_V3)
+if(TUXLING)
+    target_compile_definitions(contactstore-common PUBLIC TUXLING CONTACTSTORE_KPEOPLE_V3)
 endif()
 
 # The writer; also linked into the tests.

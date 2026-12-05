@@ -1,10 +1,10 @@
 #!/usr/bin/make -f
-# Build profile pkg.contactstore.nomoblix: the build for general systems
-# (Debian's KPeople, plugin without address books); otherwise MOBLIX=ON.
-ifneq (,$(filter pkg.contactstore.nomoblix,$(DEB_BUILD_PROFILES)))
-MOBLIX := OFF
+# Build profile pkg.contactstore.notuxling: the build for general systems
+# (Debian's KPeople, plugin without address books); otherwise TUXLING=ON.
+ifneq (,$(filter pkg.contactstore.notuxling,$(DEB_BUILD_PROFILES)))
+TUXLING := OFF
 else
-MOBLIX := ON
+TUXLING := ON
 endif
 ifneq (,$(filter nocheck,$(DEB_BUILD_OPTIONS) $(DEB_BUILD_PROFILES)))
 TESTING := OFF
@@ -16,13 +16,13 @@ endif
 	dh $@ --buildsystem=cmake
 
 override_dh_auto_configure:
-	dh_auto_configure -- -DMOBLIX=$(MOBLIX) -DBUILD_TESTING=$(TESTING)
+	dh_auto_configure -- -DTUXLING=$(TUXLING) -DBUILD_TESTING=$(TESTING)
 
-# With MOBLIX: KDAV that reads the privileges of address books (read-only
+# With TUXLING: KDAV that reads the privileges of address books (read-only
 # address books); the library has the same symbols as Debian's.
 override_dh_gencontrol:
-ifeq ($(MOBLIX),ON)
-	dh_gencontrol -- "-Vmoblix:Depends=libkf6dav6 (>= 6.32.0-1+pd1)"
+ifeq ($(TUXLING),ON)
+	dh_gencontrol -- "-Vtuxling:Depends=libkf6dav6 (>= 6.32.0-1+pd1)"
 else
 	dh_gencontrol
 endif

@@ -42,7 +42,7 @@ WakeMonitor::WakeMonitor(const QDBusConnection &session, const QDBusConnection &
     m_session.connect(ScreenSaverService, QString(), ScreenSaverInterface, QStringLiteral("ActiveChanged"), this, SLOT(onScreenSaverActiveChanged(bool)));
     queryScreenSaver();
 
-#ifdef MOBLIX
+#ifdef TUXLING
     m_session.connect(PowerDevilService, PowerDevilPath, WakeStateInterface, QStringLiteral("StateChanged"), this, SLOT(onWakeStateChanged(uint, QString, qulonglong)));
     m_powerDevil = new QDBusServiceWatcher(PowerDevilService, m_session, QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(m_powerDevil, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &, const QString &owner) {

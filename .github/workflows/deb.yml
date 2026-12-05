@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # The Debian packages for arm64, built by debian/build.sh (autotests included)
 # on every push to main, for pull requests and on request (Actions, "Run workflow"): the build
-# for the moblix system (MOBLIX=1, KPeople with address books from the APT
-# registry codeberg.org/moblix) and the build for general systems (MOBLIX=0,
-# Debian's KPeople, version suffix ~nomoblix). A build of main publishes the
-# moblix package to codeberg.org/moblix (suite testing) by the reusable
+# for the tuxling system (TUXLING=1, KPeople with address books from the APT
+# registry codeberg.org/tuxling) and the build for general systems (TUXLING=0,
+# Debian's KPeople, version suffix ~notuxling). A build of main publishes the
+# tuxling package to codeberg.org/tuxling (suite testing) by the reusable
 # workflow of masterxq/pocket-debs, which also removes the previous version
 # there; the general package and builds of other branches only leave
 # artifacts. Needs the secret CODEBERG_TOKEN.
@@ -32,15 +32,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - moblix: 1
+          - tuxling: 1
             name: contactstore
-          - moblix: 0
-            name: contactstore-nomoblix
+          - tuxling: 0
+            name: contactstore-notuxling
     steps:
       - uses: actions/checkout@v7
       - id: build
         env:
-          MOBLIX: ${{ matrix.moblix }}
+          TUXLING: ${{ matrix.tuxling }}
         run: |
           debian/build.sh "$RUNNER_TEMP/deb"
           cat "$RUNNER_TEMP/deb/VERSION" >> "$GITHUB_OUTPUT"

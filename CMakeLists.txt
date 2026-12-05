@@ -3,9 +3,9 @@
 cmake_minimum_required(VERSION 3.20)
 project(contactstore LANGUAGES CXX VERSION 0.2.4)
 
-# MOBLIX: the build for the moblix system. Needs a KPeople with
+# TUXLING: the build for the tuxling system. Needs a KPeople with
 # BasePersonsDataSourceV3 (address books, contact lookup).
-option(MOBLIX "Build with the extensions of the moblix system" OFF)
+option(TUXLING "Build with the extensions of the tuxling system" OFF)
 
 find_package(ECM 6.0 REQUIRED NO_MODULE)
 set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
@@ -29,7 +29,7 @@ set_target_properties(PhoneNumber::PhoneNumber PROPERTIES IMPORTED_LOCATION ${PH
     INTERFACE_INCLUDE_DIRECTORIES ${PHONENUMBER_INCLUDE_DIR})
 find_package(SQLite3 REQUIRED)
 
-if(MOBLIX)
+if(TUXLING)
     set(CMAKE_REQUIRED_LIBRARIES KF6::PeopleBackend)
     check_cxx_source_compiles("
         #include <KPeopleBackend/BasePersonsDataSource>
@@ -37,7 +37,7 @@ if(MOBLIX)
         int main() { return 0; }" HAVE_KPEOPLE_V3)
     unset(CMAKE_REQUIRED_LIBRARIES)
     if(NOT HAVE_KPEOPLE_V3)
-        message(FATAL_ERROR "MOBLIX needs KPeople with BasePersonsDataSourceV3")
+        message(FATAL_ERROR "TUXLING needs KPeople with BasePersonsDataSourceV3")
     endif()
 endif()
 
@@ -48,4 +48,4 @@ if(BUILD_TESTING)
     add_subdirectory(autotests)
 endif()
 
-message(STATUS "MOBLIX: ${MOBLIX}")
+message(STATUS "TUXLING: ${TUXLING}")

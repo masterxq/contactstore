@@ -837,7 +837,7 @@ private Q_SLOTS:
         QTRY_COMPARE(m_engine->state(m_accountId), SyncEngine::Idle);
     }
 
-#ifdef MOBLIX
+#ifdef TUXLING
     void followsWakeState()
     {
         // PowerDevil with the wake state takes over from the fallback.
@@ -982,7 +982,7 @@ private Q_SLOTS:
 
     void readOnlyAddressBook()
     {
-#ifndef MOBLIX
+#ifndef TUXLING
         QSKIP("needs a KDAV that reads the privileges of address books");
 #endif
         // An address book the server only lets the user read.
