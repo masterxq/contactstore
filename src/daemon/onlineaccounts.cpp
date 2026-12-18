@@ -78,6 +78,7 @@ OnlineAccounts::OnlineAccounts(Store &store, const QDBusConnection &bus, QObject
     // account it comes without arguments.
     m_bus.connect(Service, ManagerPath, ManagerInterface, QStringLiteral("accountAccessGranted"), this, SLOT(onAccessGranted()));
     m_bus.connect(Service, ManagerPath, ManagerInterface, QStringLiteral("accountRemoved"), this, SLOT(onAccountRemoved(QDBusObjectPath)));
+    m_bus.connect(Service, ManagerPath, ManagerInterface, QStringLiteral("accountChanged"), this, SLOT(onAccountChanged(QDBusObjectPath)));
     m_watcher = new QDBusServiceWatcher(Service, m_bus, QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &, const QString &owner) {
         m_available = !owner.isEmpty();
@@ -170,7 +171,14 @@ void OnlineAccounts::checkAccount(const QString &path, bool listed)
             return;
         }
         const QVariantMap props = reply.value();
-        if (!props.value(QStringLiteral("types")).toStringList().contains(CardDavType) || local) {
+        const bool offersContacts = props.value(QStringLiteral("types")).toStringList().contains(CardDavType);
+        if (local && !offersContacts && props.contains(QStringLiteral("types"))) {
+            // Contacts were switched off for the account in the settings.
+            qCInfo(CONTACTSTORED) << "KOnlineAccounts account" << koaId << "no longer offers contacts - removing them here";
+            removeLocal(local);
+            return;
+        }
+        if (!offersContacts || local) {
             return;
         }
         const Store::Result r = m_store.addAccount(QStringLiteral("carddav"),
@@ -201,6 +209,13 @@ void OnlineAccounts::removeLocal(qint64 account)
 void OnlineAccounts::onAccessGranted()
 {
     listAccounts();
+}
+
+void OnlineAccounts::onAccountChanged(const QDBusObjectPath &path)
+{
+    if (path.path().startsWith(AccountsPrefix)) {
+        listAccounts();
+    }
 }
 
 void OnlineAccounts::onAccountRemoved(const QDBusObjectPath &path)

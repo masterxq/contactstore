@@ -1,13 +1,14 @@
 # The identity of contactstored towards KOnlineAccounts: the accounts
-# settings offer CardDAV accounts to it, and its access dialog shows this
-# name. Not an application to start.
+# settings offer CardDAV accounts to it and list it as the system service for
+# contacts, and its access dialog shows this name. Not an application to start.
 [Desktop Entry]
 Type=Application
-Name=Contacts synchronization
-Name[de]=Kontaktabgleich
+Name=System: Contacts
+Name[de]=System: Kontakte
 Comment=Keeps the contacts on this device in step with CardDAV address books
 Comment[de]=Hält die Kontakte auf diesem Gerät mit CardDAV-Adressbüchern abgeglichen
 Icon=view-pim-contacts
 Exec=@LIBEXEC@/contactstored
 NoDisplay=true
 X-KDE-OnlineAccounts-Types=carddav
+X-KDE-OnlineAccounts-Kinds=contacts

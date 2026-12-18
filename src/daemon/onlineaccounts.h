@@ -63,6 +63,7 @@ Q_SIGNALS:
 private Q_SLOTS:
     void onAccessGranted();
     void onAccountRemoved(const QDBusObjectPath &path);
+    void onAccountChanged(const QDBusObjectPath &path);
 
 private:
     void listAccounts();

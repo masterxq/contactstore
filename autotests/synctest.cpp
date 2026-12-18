@@ -63,7 +63,7 @@ public:
     }
     QStringList types() const
     {
-        return {QStringLiteral("nextcloud"), QStringLiteral("caldav"), QStringLiteral("carddav")};
+        return typeList;
     }
     QString icon() const
     {
@@ -73,6 +73,7 @@ public:
 
     QHash<QString, QString> *apps = nullptr; // unique name -> app id
     bool granted = true;
+    QStringList typeList{QStringLiteral("nextcloud"), QStringLiteral("caldav"), QStringLiteral("carddav")};
     QString url;
     QString password = Password;
 };
@@ -168,6 +169,7 @@ public Q_SLOTS:
 Q_SIGNALS:
     Q_SCRIPTABLE void accountRemoved(const QDBusObjectPath &account);
     Q_SCRIPTABLE void accountAccessGranted(const QDBusObjectPath &account, const QString &xdgActivationToken);
+    Q_SCRIPTABLE void accountChanged(const QDBusObjectPath &account);
 };
 
 // PowerDevil with the wake state.
@@ -1117,6 +1119,33 @@ private Q_SLOTS:
         QTRY_VERIFY(m_store.account(m_accountId).lastSync > 0);
         m_book = m_store.addressBooks(m_accountId).at(0).id;
         QCOMPARE(localNames().size(), serverNames().size());
+    }
+
+    void contactsSwitchedOff()
+    {
+        // The settings switch contacts off for the account: it stays, but no
+        // longer has the type carddav.
+        const QDBusObjectPath path(QStringLiteral("/org/kde/KOnlineAccounts/Accounts/") + KoaId);
+        const QStringList before = serverNames();
+        QVERIFY(!before.isEmpty());
+        m_account->typeList.removeAll(QStringLiteral("carddav"));
+        Q_EMIT m_manager.accountChanged(path);
+        QTRY_COMPARE(m_store.accountForKoaId(KoaId), 0);
+        QVERIFY(!m_store.hasSyncAccounts());
+        QTest::qWait(300);
+        QCOMPARE(serverNames(), before);
+
+        // Switched on again: the account comes back and is fetched anew.
+        m_account->typeList.append(QStringLiteral("carddav"));
+        Q_EMIT m_manager.accountChanged(path);
+        qint64 id = 0;
+        QTRY_VERIFY((id = m_store.accountForKoaId(KoaId)) != 0);
+        m_accountId = id;
+        QTRY_COMPARE_WITH_TIMEOUT(m_engine->state(m_accountId), SyncEngine::Idle, 20000);
+        QTRY_VERIFY(m_store.account(m_accountId).lastSync > 0);
+        m_book = m_store.addressBooks(m_accountId).at(0).id;
+        QCOMPARE(localNames().size(), before.size());
+        QCOMPARE(serverNames(), before);
     }
 
     void cleanupTestCase()
